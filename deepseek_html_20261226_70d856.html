@@ -1,0 +1,1989 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dragon's Blood v6 — 3D Skyrim-style</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --gold: #d4a017; --gold-light: #f5d76e;
+    --blood: #7a1f1f; --blood-dark: #4a0f0f;
+    --parchment: #e8d9b8; --ink: #2a1a0a;
+    --glass: rgba(25, 12, 12, 0.78);
+    --glass-border: rgba(212, 160, 23, 0.4);
+    --text: #e8d9b8; --text-dim: #a89070;
+  }
+  html, body { height: 100%; overflow: hidden; }
+  body { font-family: 'Georgia', 'Segoe UI', serif; background: #000; color: var(--text); user-select: none; }
+  #game { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+
+  /* ====== 3D CANVAS ====== */
+  #three-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 1; }
+  #three-canvas.map-mode { z-index: 5; }
+
+  /* ====== SKYRIM HUD ====== */
+  #hud-top {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    z-index: 20; display: flex; flex-direction: column; align-items: center; gap: 6px;
+    pointer-events: none;
+  }
+  .compass {
+    width: 320px; height: 30px;
+    background: linear-gradient(90deg, transparent, rgba(0,0,0,0.75) 15%, rgba(0,0,0,0.75) 85%, transparent);
+    border-top: 1px solid var(--glass-border); border-bottom: 1px solid var(--glass-border);
+    position: relative; overflow: hidden; backdrop-filter: blur(4px);
+  }
+  .compass::before {
+    content: "N  ·  NE  ·  E  ·  SE  ·  S  ·  SW  ·  W  ·  NW  ·  N  ·  NE  ·  E  ·  SE  ·  S  ·  SW  ·  W  ·  NW";
+    position: absolute; top: 6px; left: 0; white-space: nowrap;
+    color: var(--gold); font-size: 11px; letter-spacing: 5px;
+    animation: compassScroll 20s linear infinite;
+  }
+  @keyframes compassScroll { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+  .location {
+    color: var(--gold); font-size: 13px; letter-spacing: 3px;
+    text-transform: uppercase; text-shadow: 0 0 10px rgba(212,160,23,0.7); font-weight: 600;
+  }
+  .compass-marker {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    color: var(--gold-light); font-size: 14px; text-shadow: 0 0 8px var(--gold);
+  }
+
+  #hud-bottom-left {
+    position: absolute; bottom: 18px; left: 18px; z-index: 20;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .vital-bar {
+    width: 220px; height: 16px; background: rgba(0,0,0,0.8);
+    border: 1px solid var(--glass-border); border-radius: 3px;
+    position: relative; overflow: hidden; box-shadow: 0 0 10px rgba(0,0,0,0.8);
+  }
+  .vital-fill { height: 100%; width: 100%; transition: width 0.5s ease; position: relative; }
+  .vital-fill::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(255,255,255,0.3) 0%, transparent 50%, rgba(0,0,0,0.25) 100%);
+  }
+  .vital-hp { background: linear-gradient(90deg, #7a0f0f, #d42020, #ff4a4a); }
+  .vital-mp { background: linear-gradient(90deg, #0f2a7a, #2050d4, #4a8aff); }
+  .vital-st { background: linear-gradient(90deg, #0f5a2a, #20a050, #4aff8a); }
+  .vital-label {
+    position: absolute; top: 50%; left: 8px; transform: translateY(-50%);
+    font-size: 10px; color: #fff; text-shadow: 1px 1px 2px #000;
+    letter-spacing: 1px; font-weight: 600;
+  }
+  #hud-bottom-right {
+    position: absolute; bottom: 18px; right: 18px; z-index: 20;
+    text-align: right; font-size: 12px; color: var(--gold);
+    text-shadow: 1px 1px 2px #000; background: var(--glass);
+    padding: 10px 14px; border-radius: 8px; border: 1px solid var(--glass-border);
+    backdrop-filter: blur(8px);
+  }
+  #hud-bottom-right div { margin: 2px 0; }
+
+  #top-bar {
+    position: absolute; top: 12px; right: 12px; z-index: 40;
+    display: flex; gap: 8px;
+  }
+  #top-bar button { padding: 8px 14px; font-size: 0.8em; }
+
+  /* ====== ДИАЛОГ ====== */
+  #dialogue-box {
+    position: absolute; bottom: 0; left: 0; right: 0; z-index: 15;
+    background: linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.9) 10%, rgba(0,0,0,0.98) 100%);
+    padding: 40px 8% 30px; max-height: 55%; overflow-y: auto;
+    border-top: 1px solid var(--glass-border); display: none;
+  }
+  #dialogue-box.visible { display: block; animation: slideUp 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  @keyframes slideUp { from { transform: translateY(30px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+  #scene-title {
+    color: var(--gold); font-size: 1.4em; letter-spacing: 3px;
+    margin-bottom: 12px; text-transform: uppercase;
+    text-shadow: 0 0 12px rgba(212,160,23,0.6); font-weight: 700;
+  }
+  #scene-text { color: var(--text); font-size: 1em; line-height: 1.75; margin-bottom: 20px; text-shadow: 1px 1px 2px #000; }
+  .choices { display: flex; flex-direction: column; gap: 9px; }
+  .choice-btn {
+    background: linear-gradient(135deg, rgba(40, 20, 20, 0.88), rgba(25, 12, 12, 0.92));
+    border: 1px solid var(--blood); color: var(--text);
+    padding: 14px 20px 14px 42px; text-align: left;
+    font-family: inherit; font-size: 0.95em; border-radius: 6px;
+    cursor: pointer; transition: all 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+    position: relative; backdrop-filter: blur(6px); overflow: hidden;
+  }
+  .choice-btn::before {
+    content: "▸"; position: absolute; left: 16px; color: var(--gold);
+    transition: transform 0.2s; font-size: 1.1em;
+  }
+  .choice-btn::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(212,160,23,0.18), transparent);
+    transform: translateX(-100%); transition: transform 0.5s;
+  }
+  .choice-btn:hover {
+    border-color: var(--gold); transform: translateX(5px);
+    box-shadow: 0 0 20px rgba(212,160,23,0.4), inset 0 0 12px rgba(212,160,23,0.1);
+    background: linear-gradient(135deg, rgba(70, 30, 30, 0.95), rgba(45, 20, 20, 0.95));
+  }
+  .choice-btn:hover::before { transform: translateX(4px); }
+  .choice-btn:hover::after { transform: translateX(100%); }
+  .choice-btn.locked { opacity: 0.45; cursor: not-allowed; border-color: #333; }
+  .choice-btn.locked::before { content: "🔒"; }
+
+  /* ====== ЭКРАНЫ ====== */
+  .screen {
+    position: absolute; inset: 0; z-index: 30;
+    background: linear-gradient(135deg, rgba(10, 4, 4, 0.96) 0%, rgba(25, 8, 8, 0.96) 50%, rgba(10, 4, 4, 0.96) 100%);
+    backdrop-filter: blur(12px); padding: 30px 5%; overflow-y: auto; display: none;
+  }
+  .screen.active { display: block; animation: screenIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  @keyframes screenIn { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
+  .screen-inner { max-width: 1000px; margin: 0 auto; }
+  h1 {
+    text-align: center; color: var(--gold); font-size: 2.2em;
+    letter-spacing: 4px; margin-bottom: 8px;
+    text-shadow: 0 0 20px rgba(212,160,23,0.7), 0 2px 0 rgba(0,0,0,0.5);
+    font-weight: 700; font-family: 'Georgia', serif;
+  }
+  h2 { color: var(--gold); font-size: 1.2em; margin: 18px 0 10px; letter-spacing: 1px; }
+  h3 { color: var(--gold); font-size: 1em; margin: 10px 0 6px; }
+  .subtitle {
+    text-align: center; color: var(--text-dim); font-style: italic;
+    margin-bottom: 25px; font-size: 0.95em; letter-spacing: 1px;
+  }
+  label {
+    display: block; color: var(--gold); margin-bottom: 6px;
+    font-weight: 600; font-size: 0.85em; letter-spacing: 1px; text-transform: uppercase;
+  }
+  input[type=text], select {
+    width: 100%; padding: 11px 14px; background: rgba(20, 10, 10, 0.9);
+    border: 1px solid var(--blood); border-radius: 6px;
+    color: var(--text); font-family: inherit; font-size: 1em;
+    transition: all 0.2s; backdrop-filter: blur(4px);
+  }
+  input[type=text]:focus, select:focus {
+    outline: none; border-color: var(--gold);
+    box-shadow: 0 0 0 3px rgba(212,160,23,0.15), 0 0 15px rgba(212,160,23,0.3);
+  }
+  button {
+    padding: 12px 22px; background: linear-gradient(135deg, #7a1f1f, #4a0f0f);
+    color: var(--text); border: 1px solid var(--gold); border-radius: 6px;
+    cursor: pointer; font-weight: 700; letter-spacing: 1.5px;
+    font-family: inherit; font-size: 0.9em;
+    transition: all 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+    position: relative; overflow: hidden; text-transform: uppercase;
+  }
+  button::before {
+    content: ""; position: absolute; top: 0; left: -100%;
+    width: 100%; height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.15), transparent);
+    transition: left 0.5s;
+  }
+  button:hover:not(:disabled) {
+    background: linear-gradient(135deg, #a02828, #6a1515);
+    box-shadow: 0 0 25px rgba(212,160,23,0.5), 0 4px 12px rgba(0,0,0,0.5);
+    transform: translateY(-2px);
+  }
+  button:hover:not(:disabled)::before { left: 100%; }
+  button:active:not(:disabled) { transform: translateY(0); }
+  button:disabled { opacity: 0.35; cursor: not-allowed; }
+  button.primary {
+    background: linear-gradient(135deg, var(--gold), #8a6010);
+    color: #1a0505; border-color: var(--gold-light);
+  }
+  button.primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, #ffc030, #a07020);
+    box-shadow: 0 0 30px rgba(255, 192, 48, 0.6);
+  }
+  .field { margin-bottom: 16px; }
+  .menu-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 20px; }
+  @media (max-width: 600px) { .menu-grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--glass); border: 1px solid var(--blood);
+    border-radius: 10px; padding: 14px; margin-bottom: 12px;
+    backdrop-filter: blur(8px);
+    transition: all 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .card:hover { border-color: var(--glass-border); }
+  .card.selectable { cursor: pointer; }
+  .card.selectable:hover { border-color: var(--gold); transform: translateY(-3px); box-shadow: 0 6px 20px rgba(212,160,23,0.25); }
+  .card.selected {
+    border-color: var(--gold);
+    background: linear-gradient(135deg, rgba(70, 30, 30, 0.9), rgba(45, 20, 20, 0.9));
+    box-shadow: 0 0 22px rgba(212,160,23,0.4), inset 0 0 12px rgba(212,160,23,0.1);
+  }
+  .hero-menu {
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; min-height: 100vh; text-align: center; padding: 20px;
+  }
+  .hero-title {
+    font-size: 3.5em; font-weight: 900; letter-spacing: 6px;
+    color: var(--gold); margin-bottom: 6px;
+    text-shadow: 0 0 40px rgba(212,160,23,0.8), 0 0 80px rgba(212,160,23,0.4), 0 4px 0 rgba(0,0,0,0.6);
+    animation: titleGlow 3s ease-in-out infinite; font-family: 'Georgia', serif;
+  }
+  @keyframes titleGlow {
+    0%, 100% { text-shadow: 0 0 40px rgba(212,160,23,0.8), 0 0 80px rgba(212,160,23,0.4), 0 4px 0 rgba(0,0,0,0.6); }
+    50% { text-shadow: 0 0 60px rgba(255,200,60,1), 0 0 120px rgba(212,160,23,0.6), 0 4px 0 rgba(0,0,0,0.6); }
+  }
+  .hero-sub { color: var(--text-dim); font-style: italic; letter-spacing: 4px; margin-bottom: 40px; font-size: 1em; text-transform: uppercase; }
+  .hero-buttons { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 340px; }
+  .hero-buttons button { padding: 16px 24px; font-size: 1em; display: flex; align-items: center; justify-content: center; gap: 10px; letter-spacing: 2px; }
+  .hero-buttons .icon { font-size: 1.3em; }
+  .version-tag { position: absolute; bottom: 15px; left: 50%; transform: translateX(-50%); color: var(--text-dim); font-size: 0.8em; letter-spacing: 1px; }
+  .avatar-box {
+    display: flex; gap: 24px; align-items: center; flex-wrap: wrap;
+    background: var(--glass); padding: 18px; border-radius: 12px;
+    border: 1px solid var(--glass-border); margin-bottom: 18px; backdrop-filter: blur(8px);
+  }
+  .avatar-svg { flex: 0 0 180px; height: 250px; }
+  .avatar-info { flex: 1; min-width: 220px; }
+  .appearance-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 600px) { .appearance-grid { grid-template-columns: 1fr; } }
+  .color-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+  .color-swatch {
+    width: 32px; height: 32px; border-radius: 50%;
+    border: 2px solid #4a2a2a; cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.5);
+  }
+  .color-swatch:hover { transform: scale(1.15); border-color: var(--gold); }
+  .color-swatch.selected {
+    border-color: var(--gold);
+    box-shadow: 0 0 0 3px rgba(212,160,23,0.3), 0 0 12px rgba(212,160,23,0.5);
+    transform: scale(1.1);
+  }
+  .points-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    background: linear-gradient(135deg, rgba(60,30,10,0.9), rgba(40,20,10,0.9));
+    border: 1px solid var(--gold); border-radius: 10px;
+    padding: 12px 18px; margin-bottom: 16px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 0 20px rgba(212,160,23,0.25);
+  }
+  .points-bar .label { color: var(--gold); font-weight: 700; letter-spacing: 1px; }
+  .points-bar .value { font-size: 1.4em; font-weight: 900; color: var(--gold-light); text-shadow: 0 0 15px rgba(245,215,110,0.6); }
+  .points-bar .value.warn { color: #ff6a2a; }
+  .points-bar .value.zero { color: #d44a4a; }
+  .stats-row {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 10px;
+    padding: 8px 12px; background: rgba(20,10,10,0.6);
+    border-radius: 8px; border: 1px solid rgba(122,31,31,0.5);
+  }
+  .stats-row label { flex: 0 0 140px; margin: 0; font-size: 0.9em; }
+  .stats-row .stat-controls { display: flex; align-items: center; gap: 8px; flex: 1; }
+  .stats-row .stat-btn {
+    width: 32px; height: 32px; padding: 0;
+    background: linear-gradient(135deg, #7a1f1f, #4a0f0f);
+    border: 1px solid var(--gold); border-radius: 6px;
+    color: var(--gold); font-size: 1.1em; font-weight: 900;
+    cursor: pointer; transition: all 0.2s;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .stats-row .stat-btn:hover:not(:disabled) {
+    background: linear-gradient(135deg, #a02828, #6a1515);
+    box-shadow: 0 0 12px rgba(212,160,23,0.5); transform: scale(1.05);
+  }
+  .stats-row .stat-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+  .stats-row .stat-value {
+    flex: 0 0 40px; text-align: center; color: var(--gold-light);
+    font-weight: 900; font-size: 1.2em; text-shadow: 0 0 10px rgba(245,215,110,0.5);
+  }
+  .stats-row .stat-max { color: var(--text-dim); font-size: 0.8em; }
+  .talents-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    background: linear-gradient(135deg, rgba(60,20,60,0.9), rgba(40,10,40,0.9));
+    border: 1px solid #a040d4; border-radius: 10px;
+    padding: 12px 18px; margin-bottom: 16px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 0 20px rgba(160,64,212,0.25);
+  }
+  .talents-bar .label { color: #d490ff; font-weight: 700; letter-spacing: 1px; }
+  .talents-bar .value { font-size: 1.4em; font-weight: 900; color: #e0b0ff; text-shadow: 0 0 15px rgba(224,176,255,0.6); }
+  .talents-bar .value.zero { color: #d44a4a; }
+  .talent-category { margin-bottom: 20px; }
+  .talent-category h2 {
+    display: flex; align-items: center; gap: 10px; font-size: 1.1em;
+    padding: 8px 14px; background: rgba(40,20,40,0.7);
+    border-left: 3px solid #a040d4; border-radius: 4px; margin-bottom: 10px;
+  }
+  .talent-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  @media (max-width: 700px) { .talent-grid { grid-template-columns: 1fr; } }
+  .talent-card {
+    background: linear-gradient(135deg, rgba(30,15,30,0.9), rgba(20,10,20,0.9));
+    border: 2px solid #4a2a4a; border-radius: 10px;
+    padding: 12px; cursor: pointer;
+    transition: all 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+    backdrop-filter: blur(6px); position: relative; overflow: hidden;
+  }
+  .talent-card:hover { border-color: #a040d4; transform: translateY(-3px); box-shadow: 0 6px 20px rgba(160,64,212,0.35); }
+  .talent-card.selected {
+    border-color: #d490ff;
+    background: linear-gradient(135deg, rgba(70,30,70,0.95), rgba(45,20,45,0.95));
+    box-shadow: 0 0 25px rgba(212,144,255,0.5), inset 0 0 15px rgba(212,144,255,0.15);
+  }
+  .talent-card.unavailable { opacity: 0.45; cursor: not-allowed; }
+  .talent-card.unavailable:hover { transform: none; box-shadow: none; border-color: #4a2a4a; }
+  .talent-card .talent-icon { font-size: 1.8em; margin-bottom: 6px; }
+  .talent-card .talent-name { color: #e0b0ff; font-weight: 700; font-size: 0.95em; margin-bottom: 4px; letter-spacing: 0.5px; }
+  .talent-card .talent-desc { font-size: 0.82em; color: var(--text-dim); line-height: 1.45; }
+  .talent-card .talent-badge {
+    position: absolute; top: 8px; right: 8px; background: #a040d4; color: #fff;
+    font-size: 0.7em; font-weight: 700; padding: 2px 8px; border-radius: 10px;
+  }
+  .talent-card.selected .talent-badge { background: #d490ff; color: #1a0515; }
+  .ability-card {
+    background: linear-gradient(135deg, rgba(40,20,20,0.9), rgba(20,10,10,0.9));
+    border: 2px solid var(--blood); border-radius: 12px;
+    padding: 18px; cursor: pointer;
+    transition: all 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+    text-align: center; backdrop-filter: blur(8px);
+  }
+  .ability-card:hover { border-color: var(--gold); transform: translateY(-4px) scale(1.02); box-shadow: 0 8px 30px rgba(212,160,23,0.3); }
+  .ability-card.selected {
+    border-color: var(--gold);
+    background: linear-gradient(135deg, rgba(70,30,30,0.95), rgba(45,20,20,0.95));
+    box-shadow: 0 0 25px rgba(212,160,23,0.5), inset 0 0 15px rgba(212,160,23,0.15);
+  }
+  .ability-icon { font-size: 2.8em; margin-bottom: 10px; }
+  .ability-name { color: var(--gold); font-weight: 700; font-size: 1.1em; margin-bottom: 8px; letter-spacing: 1px; }
+  .ability-desc { font-size: 0.88em; color: var(--text-dim); line-height: 1.6; }
+  .ability-pick { font-size: 0.78em; color: var(--gold); margin-top: 10px; font-weight: 600; letter-spacing: 1px; }
+  .quest-card {
+    background: var(--glass); border: 1px solid var(--blood);
+    border-radius: 8px; padding: 12px; margin-bottom: 10px; transition: all 0.2s;
+  }
+  .quest-card.done { border-color: #4ad68a; opacity: 0.75; }
+  .quest-card:hover { border-color: var(--glass-border); }
+  .quest-title { color: var(--gold); font-weight: 700; margin-bottom: 4px; }
+  .quest-desc { font-size: 0.85em; color: var(--text-dim); line-height: 1.5; }
+  .tab-bar { display: flex; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }
+  .tab {
+    padding: 9px 16px; background: rgba(20,10,10,0.85);
+    border: 1px solid var(--blood); border-radius: 6px;
+    cursor: pointer; font-size: 0.85em; color: var(--text);
+    transition: all 0.2s; font-weight: 600; letter-spacing: 1px; backdrop-filter: blur(4px);
+  }
+  .tab:hover { border-color: var(--gold); }
+  .tab.active {
+    background: linear-gradient(135deg, #7a1f1f, #4a0f0f);
+    border-color: var(--gold); color: var(--gold);
+    box-shadow: 0 0 15px rgba(212,160,23,0.3);
+  }
+  .tab-content { display: none; }
+  .tab-content.active { display: block; animation: fadeIn 0.3s ease; }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  .stat-line {
+    display: flex; justify-content: space-between;
+    padding: 6px 0; border-bottom: 1px dashed #4a2a2a; font-size: 0.9em;
+  }
+  .stat-line:last-child { border: none; }
+  .bar { height: 10px; background: #1a0e0e; border-radius: 5px; overflow: hidden; margin-top: 4px; }
+  .bar-fill { height: 100%; transition: width 0.5s ease; }
+  .fill-romance { background: linear-gradient(90deg, #b03a6b, #ff6ba0); }
+  .fill-friend { background: linear-gradient(90deg, #2a7a4a, #4ad68a); }
+  .fill-rival { background: linear-gradient(90deg, #7a2a2a, #d44a4a); }
+  .fill-neutral { background: linear-gradient(90deg, #555, #aaa); }
+  .center { text-align: center; }
+  .mt { margin-top: 18px; }
+  .gold { color: var(--gold); }
+  .fire { color: #ff6a2a; }
+  .green { color: #4ad68a; }
+  .red { color: #d44a4a; }
+  .pink { color: #ff6ba0; }
+  .purple { color: #d490ff; }
+  .clothes-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 700px) { .clothes-grid { grid-template-columns: 1fr 1fr; } }
+  .clothes-card {
+    background: var(--glass); border: 2px solid var(--blood);
+    border-radius: 10px; padding: 12px; cursor: pointer;
+    text-align: center; transition: all 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+    backdrop-filter: blur(8px);
+  }
+  .clothes-card:hover { border-color: var(--gold); transform: translateY(-3px); }
+  .clothes-card.selected {
+    border-color: var(--gold);
+    background: linear-gradient(135deg, rgba(70,30,30,0.95), rgba(45,20,20,0.95));
+    box-shadow: 0 0 20px rgba(212,160,23,0.4);
+  }
+  .clothes-preview { width: 70px; height: 100px; margin: 0 auto 8px; }
+  .clothes-name { color: var(--gold); font-size: 0.85em; font-weight: 700; }
+  .clothes-bonus { font-size: 0.75em; color: var(--text-dim); margin-top: 4px; }
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-track { background: rgba(0,0,0,0.3); }
+  ::-webkit-scrollbar-thumb { background: var(--blood); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--gold); }
+
+  /* MAP UI */
+  #map-controls {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+    z-index: 25; display: flex; gap: 10px;
+    background: var(--glass); padding: 12px 18px;
+    border-radius: 10px; border: 1px solid var(--glass-border);
+    backdrop-filter: blur(8px);
+  }
+  #map-controls button { padding: 8px 16px; font-size: 0.85em; }
+  #map-locations {
+    position: absolute; top: 70px; left: 18px; z-index: 25;
+    background: var(--glass); border: 1px solid var(--glass-border);
+    border-radius: 10px; padding: 12px; backdrop-filter: blur(8px);
+    max-width: 240px;
+  }
+  #map-locations h3 { color: var(--gold); margin-bottom: 8px; font-size: 0.95em; letter-spacing: 1px; }
+  .map-loc-btn {
+    display: block; width: 100%; text-align: left;
+    padding: 8px 12px; margin-bottom: 5px; font-size: 0.85em;
+    background: rgba(40,20,20,0.7); border: 1px solid var(--blood);
+    color: var(--text); border-radius: 5px; cursor: pointer;
+    transition: all 0.2s; font-family: inherit; text-transform: none; letter-spacing: 0.5px;
+  }
+  .map-loc-btn:hover { border-color: var(--gold); background: rgba(70,30,30,0.85); }
+  .map-loc-btn.active { border-color: var(--gold); color: var(--gold); }
+
+  #loading-overlay {
+    position: absolute; inset: 0; z-index: 100;
+    background: #0a0303; display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 20px; color: var(--gold);
+  }
+  .loader { width: 60px; height: 60px; border: 4px solid var(--blood); border-top-color: var(--gold); border-radius: 50%; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div id="game">
+
+  <canvas id="three-canvas"></canvas>
+
+  <div id="loading-overlay">
+    <div class="loader"></div>
+    <div style="letter-spacing:3px">ЗАГРУЗКА 3D-ДВИЖКА...</div>
+  </div>
+
+  <div id="hud-top">
+    <div class="compass"><div class="compass-marker">◆</div></div>
+    <div class="location" id="hud-location">Вестерос</div>
+  </div>
+  <div id="hud-bottom-left">
+    <div class="vital-bar"><div class="vital-fill vital-hp" id="bar-hp" style="width:100%"></div><div class="vital-label" id="lbl-hp">HP</div></div>
+    <div class="vital-bar"><div class="vital-fill vital-mp" id="bar-mp" style="width:100%"></div><div class="vital-label" id="lbl-mp">MP</div></div>
+    <div class="vital-bar"><div class="vital-fill vital-st" id="bar-st" style="width:100%"></div><div class="vital-label" id="lbl-st">ST</div></div>
+  </div>
+  <div id="hud-bottom-right"><div id="hud-info"></div></div>
+
+  <div id="dialogue-box">
+    <div id="scene-title"></div>
+    <div id="scene-text"></div>
+    <div class="choices" id="scene-choices"></div>
+  </div>
+
+  <div id="top-bar">
+    <button onclick="toggleMap()" id="btn-map">🗺 Карта</button>
+    <button onclick="toggleCharacterScreen()">👤 Персонаж</button>
+  </div>
+
+  <!-- MAP UI -->
+  <div id="map-locations" style="display:none">
+    <h3>Локации</h3>
+    <div id="map-loc-list"></div>
+  </div>
+  <div id="map-controls" style="display:none">
+    <button onclick="resetMapView()">Центр</button>
+    <button onclick="closeMap()">← Назад к игре</button>
+  </div>
+
+  <!-- ГЛАВНОЕ МЕНЮ -->
+  <div id="screen-main" class="screen active">
+    <div class="hero-menu">
+      <div class="hero-title">🐉 DRAGON'S BLOOD</div>
+      <div class="hero-sub">Пламя и кровь · v6 · 3D</div>
+      <div class="hero-buttons">
+        <button class="primary" onclick="startCreate()"><span class="icon">🛡</span> Создать персонажа</button>
+        <button onclick="continueGame()" id="btn-continue" disabled><span class="icon">▶</span> Продолжить</button>
+        <button onclick="newGamePlus()"><span class="icon">🔄</span> Новая игра</button>
+        <button onclick="showHelp()"><span class="icon">📖</span> Как играть</button>
+      </div>
+      <div class="version-tag">Dragon's Blood v6 · 3D-движок Three.js</div>
+    </div>
+  </div>
+
+  <div id="screen-help" class="screen">
+    <div class="screen-inner">
+      <h1>📖 Как играть</h1>
+      <div class="card">
+        <p>1. <b>Внешность</b>: кожа, волосы, глаза, причёска, телосложение, шрамы.</p>
+        <p>2. <b>Одежда</b>: визуально меняет 3D-модель и даёт бонусы.</p>
+        <p>3. <b>Происхождение</b>: дом, земли, оружие.</p>
+        <p>4. <b>Характеристики</b>: 12 очков на 6 характеристик (макс 5).</p>
+        <p>5. <b>Таланты</b>: 3 из 24 в 6 категориях.</p>
+        <p>6. <b>Способности</b>: 1 из 2 на каждом этапе.</p>
+        <p>7. <b>Карта</b>: кнопка «🗺 Карта» в правом верхнем углу — 3D-карта Вестероса.</p>
+        <p>8. <b>Женский персонаж</b>: сложнее (штраф в бою).</p>
+      </div>
+      <div class="center mt"><button onclick="showScreen('screen-main')">← Назад</button></div>
+    </div>
+  </div>
+
+  <div id="screen-appearance" class="screen">
+    <div class="screen-inner">
+      <h1>🎨 Внешность</h1>
+      <div class="avatar-box">
+        <svg class="avatar-svg" id="avatar-preview" viewBox="0 0 160 220"></svg>
+        <div class="avatar-info">
+          <div class="field"><label>Имя</label><input type="text" id="c-name" placeholder="Эймон Таргариен" maxlength="30"></div>
+          <div class="field"><label>Пол</label>
+            <select id="c-gender"><option value="М">М</option><option value="Ж">Ж</option><option value="Не указан">Не указан</option></select>
+          </div>
+          <div class="field"><label>Раса</label>
+            <select id="c-race"><option>Валириец</option><option>Андал</option><option>Первый человек</option><option>Ройнар</option><option>Дотракиец</option><option>Иббений</option></select>
+          </div>
+        </div>
+      </div>
+      <div class="appearance-grid">
+        <div><label>Цвет кожи</label><div class="color-row" id="skin-colors"></div></div>
+        <div><label>Цвет волос</label><div class="color-row" id="hair-colors"></div></div>
+        <div><label>Цвет глаз</label><div class="color-row" id="eye-colors"></div></div>
+        <div><label>Причёска</label><select id="c-hairstyle"><option value="short">Короткая</option><option value="long">Длинная</option><option value="braid">Коса</option><option value="bald">Лысый</option><option value="messy">Взъерошенная</option></select></div>
+        <div><label>Телосложение</label><select id="c-build"><option value="slim">Худощавое</option><option value="normal">Обычное</option><option value="muscular">Мускулистое</option><option value="heavy">Крупное</option></select></div>
+        <div><label>Шрамы</label><select id="c-scars"><option value="none">Нет</option><option value="cheek">На щеке</option><option value="eye">Через глаз</option><option value="multiple">Множественные</option></select></div>
+      </div>
+      <div class="menu-grid mt">
+        <button onclick="showScreen('screen-main')">← Назад</button>
+        <button class="primary" onclick="showScreen('screen-clothes'); renderClothesGrid();">Далее: одежда →</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="screen-clothes" class="screen">
+    <div class="screen-inner">
+      <h1>👗 Одежда</h1>
+      <p class="subtitle">Визуально меняет 3D-модель и даёт бонусы</p>
+      <div class="clothes-grid" id="clothes-grid"></div>
+      <div class="menu-grid mt">
+        <button onclick="showScreen('screen-appearance')">← Назад</button>
+        <button class="primary" onclick="showScreen('screen-origins')">Далее: происхождение →</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="screen-origins" class="screen">
+    <div class="screen-inner">
+      <h1>🏰 Происхождение</h1>
+      <div class="field"><label>Происхождение</label>
+        <select id="c-origin"><option>Бастард</option><option>Младший сын</option><option>Драконье семя</option><option>Наёмник</option><option>Мейстер</option><option>Моряк</option><option>Одичалый</option><option>Изгнанный принц</option></select>
+      </div>
+      <div class="field"><label>Дом</label>
+        <select id="c-house"><option>Таргариен</option><option>Ланнистер</option><option>Старк</option><option>Веларион</option><option>Грейджой</option><option>СВОЙ ДОМ</option></select>
+      </div>
+      <div class="field" id="custom-house-field" style="display:none"><label>Название своего дома</label><input type="text" id="c-house-custom" placeholder="Дом ..."></div>
+      <div class="field"><label>Земли</label>
+        <select id="c-land"><option>Драконий Камень</option><option>Винтерфелл</option><option>Королевская Гавань</option><option>Пайк</option><option>Хайгарден</option><option>СВОИ ЗЕМЛИ</option></select>
+      </div>
+      <div class="field" id="custom-land-field" style="display:none"><label>Название своих земель</label><input type="text" id="c-land-custom" placeholder="Земли ..."></div>
+      <div class="field"><label>Оружие</label>
+        <select id="c-weapon"><option>Валирийский меч</option><option>Длинный меч</option><option>Двуручник</option><option>Рапира</option><option>Кинжал</option></select>
+      </div>
+      <div class="field"><label>Лук</label>
+        <select id="c-bow"><option>Короткий лук</option><option>Длинный лук</option><option>Арбалет</option><option>Запретный лук</option></select>
+      </div>
+      <h2 class="gold mt">⚖️ Характеристики — распределите 12 очков</h2>
+      <div class="points-bar"><span class="label">Осталось очков:</span><span class="value" id="points-left">12</span></div>
+      <div id="stats-container"></div>
+      <div class="menu-grid mt">
+        <button onclick="showScreen('screen-clothes')">← Назад</button>
+        <button class="primary" onclick="goToTalents()">Далее: таланты →</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="screen-talents" class="screen">
+    <div class="screen-inner">
+      <h1>✨ Таланты</h1>
+      <p class="subtitle">Выберите <b>3 таланта</b> из 24</p>
+      <div class="talents-bar"><span class="label">Осталось выбрать талантов:</span><span class="value" id="talents-left">3</span></div>
+      <div id="talents-container"></div>
+      <div class="menu-grid mt">
+        <button onclick="showScreen('screen-origins')">← Назад</button>
+        <button class="primary" onclick="goToAbilities()">Далее: способности →</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="screen-abilities" class="screen">
+    <div class="screen-inner">
+      <h1>✨ Способности</h1>
+      <p class="subtitle">Выберите <b>1 из 2</b> способностей на каждом этапе</p>
+      <div id="ability-picks"></div>
+      <div class="menu-grid mt">
+        <button onclick="showScreen('screen-talents')">← Назад</button>
+        <button class="primary" onclick="finishCreate()">🐉 Начать историю</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="screen-char" class="screen">
+    <div class="screen-inner">
+      <h1>👤 Персонаж</h1>
+      <div class="tab-bar">
+        <div class="tab active" onclick="showTab(event,'tab-appearance')">Внешность</div>
+        <div class="tab" onclick="showTab(event,'tab-stats')">Характеристики</div>
+        <div class="tab" onclick="showTab(event,'tab-talents')">Таланты</div>
+        <div class="tab" onclick="showTab(event,'tab-abilities')">Способности</div>
+        <div class="tab" onclick="showTab(event,'tab-relations')">Отношения</div>
+        <div class="tab" onclick="showTab(event,'tab-quests')">Квесты</div>
+      </div>
+      <div id="tab-appearance" class="tab-content active"></div>
+      <div id="tab-stats" class="tab-content"></div>
+      <div id="tab-talents" class="tab-content"></div>
+      <div id="tab-abilities" class="tab-content"></div>
+      <div id="tab-relations" class="tab-content"></div>
+      <div id="tab-quests" class="tab-content"></div>
+      <div class="center mt"><button onclick="toggleCharacterScreen()">← Вернуться в игру</button></div>
+    </div>
+  </div>
+
+  <div id="screen-end" class="screen">
+    <div class="screen-inner">
+      <h1>🕯 Эпилог</h1>
+      <div class="card" id="end-text"></div>
+      <div id="end-stats"></div>
+      <div class="center mt"><button class="primary" onclick="newGamePlus()">🔄 Новая игра</button></div>
+    </div>
+  </div>
+
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ================== ДАННЫЕ ==================
+const HOUSES = {
+  "Таргариен": { "девиз": "Пламя и кровь", "бонус": { "драконья_кровь": 3, "харизма": 1 }, color: 0x7a1f1f },
+  "Ланнистер": { "девиз": "Слышу я рёв", "бонус": { "интеллект": 1, "харизма": 2 }, color: 0xd4a017 },
+  "Старк": { "девиз": "Зима близко", "бонус": { "выносливость": 2, "сила": 1 }, color: 0x555a60 },
+  "Веларион": { "девиз": "Старые, истинные, смелые", "бонус": { "ловкость": 1, "харизма": 2 }, color: 0x1a4a7a },
+  "Грейджой": { "девиз": "Мы не сеем", "бонус": { "сила": 2, "выносливость": 1 }, color: 0x2a2a2a }
+};
+const ORIGINS = {
+  "Бастард": { "ловкость": 2, "сила": 1 }, "Младший сын": { "харизма": 2 },
+  "Драконье семя": { "харизма": 2, "драконья_кровь": 1 }, "Наёмник": { "сила": 2, "выносливость": 1 },
+  "Мейстер": { "интеллект": 2 }, "Моряк": { "ловкость": 1, "выносливость": 1 },
+  "Одичалый": { "выносливость": 2 }, "Изгнанный принц": { "харизма": 2, "интеллект": 1 }
+};
+const STATS = ["сила", "ловкость", "интеллект", "харизма", "выносливость", "драконья_кровь"];
+const STAT_LABELS = { "сила": "Сила", "ловкость": "Ловкость", "интеллект": "Интеллект", "харизма": "Харизма", "выносливость": "Выносливость", "драконья_кровь": "Драконья кровь" };
+const SKIN_COLORS = ["#f5d6c6", "#e8b89a", "#d4a373", "#b08050", "#8b5a3c", "#5e3a22", "#3d2415"];
+const HAIR_COLORS = ["#e8e8e8", "#c0c0c0", "#8b6f47", "#5c3317", "#2a1a0a", "#d4a017", "#7a1f1f", "#4a0f0f"];
+const EYE_COLORS = ["#8b5cf6", "#4a90d9", "#2a7a4a", "#8b6914", "#6b4423", "#555", "#c0392b"];
+const REL_NAMES = ["Рейнира", "Деймон", "Алисента", "Кристон", "Лейнор"];
+const REL_LABELS = { "романтика": "💗 Романтика", "дружба": "💚 Дружба", "вражда": "💔 Вражда", "нейтралитет": "⚪ Нейтралитет" };
+const REL_COLORS = { "романтика": "fill-romance", "дружба": "fill-friend", "вражда": "fill-rival", "нейтралитет": "fill-neutral" };
+const CLOTHES = [
+  { id: "armor", name: "Доспехи рыцаря", color: "#555a60", trim: "#d4a017", c3d: 0x555a60, t3d: 0xd4a017, bonus: { "сила": 1, "выносливость": 1 }, desc: "+1 сила, +1 выносл." },
+  { id: "leather", name: "Кожаная куртка", color: "#5c3317", trim: "#8b6914", c3d: 0x5c3317, t3d: 0x8b6914, bonus: { "ловкость": 2 }, desc: "+2 ловкость" },
+  { id: "maester", name: "Мантия мейстера", color: "#3a3a3a", trim: "#888", c3d: 0x3a3a3a, t3d: 0x888888, bonus: { "интеллект": 2 }, desc: "+2 интеллект" },
+  { id: "dragon", name: "Драконья броня", color: "#4a0f0f", trim: "#d4a017", c3d: 0x4a0f0f, t3d: 0xd4a017, bonus: { "харизма": 2, "драконья_кровь": 1 }, desc: "+2 харизма, +1 кровь" },
+  { id: "cloak", name: "Дорожный плащ", color: "#2a1a0a", trim: "#8b6f47", c3d: 0x2a1a0a, t3d: 0x8b6f47, bonus: { "ловкость": 1, "выносливость": 1 }, desc: "+1 ловк., +1 выносл." },
+  { id: "royal", name: "Парадный костюм", color: "#1a1a3a", trim: "#d4a017", c3d: 0x1a1a3a, t3d: 0xd4a017, bonus: { "харизма": 2 }, desc: "+2 харизма" },
+  { id: "dress", name: "Платье дома", color: "#7a1f3f", trim: "#d4a017", c3d: 0x7a1f3f, t3d: 0xd4a017, bonus: { "харизма": 2, "интеллект": 1 }, desc: "+2 харизма (жен.)" },
+  { id: "peasant", name: "Крестьянская одежда", color: "#6b5a3a", trim: "#3a2a1a", c3d: 0x6b5a3a, t3d: 0x3a2a1a, bonus: { "выносливость": 1 }, desc: "+1 выносл." },
+  { id: "wildling", name: "Одежда одичалого", color: "#3a2a1a", trim: "#8b5a3c", c3d: 0x3a2a1a, t3d: 0x8b5a3c, bonus: { "выносливость": 2, "сила": 1 }, desc: "+2 выносл., +1 сила" }
+];
+const ABILITY_PICKS = [
+  { title: "Дар крови", options: [
+    { id: "fireblood", icon: "🔥", name: "Огонь в крови", desc: "+2 драконья кровь, +1 харизма", effect: s => { s.stats["драконья_кровь"] += 2; s.stats["харизма"] += 1; } },
+    { id: "iceblood", icon: "❄️", name: "Холод Севера", desc: "+2 выносливость, +1 сила", effect: s => { s.stats["выносливость"] += 2; s.stats["сила"] += 1; } }
+  ]},
+  { title: "Путь воина", options: [
+    { id: "berserk", icon: "⚔️", name: "Ярость берсерка", desc: "+2 сила, +1 выносливость", effect: s => { s.stats["сила"] += 2; s.stats["выносливость"] += 1; } },
+    { id: "assassin", icon: "🗡️", name: "Тень убийцы", desc: "+2 ловкость, +1 интеллект", effect: s => { s.stats["ловкость"] += 2; s.stats["интеллект"] += 1; } }
+  ]},
+  { title: "Дар речи", options: [
+    { id: "silvertongue", icon: "🗣️", name: "Серебряный язык", desc: "+2 харизма, +1 интеллект", effect: s => { s.stats["харизма"] += 2; s.stats["интеллект"] += 1; } },
+    { id: "scholar", icon: "📚", name: "Мудрость мейстера", desc: "+2 интеллект, +1 харизма", effect: s => { s.stats["интеллект"] += 2; s.stats["харизма"] += 1; } }
+  ]}
+];
+const TALENTS = [
+  { id: "t_duelist", cat: "Воинские", icon: "⚔️", name: "Дуэлянт", desc: "+3 к броску в дуэли.", effect: { combat: 3 } },
+  { id: "t_archer", cat: "Воинские", icon: "🏹", name: "Меткий стрелок", desc: "+2 к броску с луком.", effect: { archery: 2 } },
+  { id: "t_shield", cat: "Воинские", icon: "🛡️", name: "Стена щитов", desc: "+2 к защите.", effect: { defense: 2 } },
+  { id: "t_berserk", cat: "Воинские", icon: "💥", name: "Безумная ярость", desc: "При низком HP +4 к атаке.", effect: { rage: 4 } },
+  { id: "t_silver", cat: "Интриги", icon: "🗣️", name: "Серебряный язык", desc: "+2 к харизме в диалогах.", effect: { charisma: 2 } },
+  { id: "t_spy", cat: "Интриги", icon: "🕵️", name: "Тень при дворе", desc: "+2 к интеллекту в интригах.", effect: { intrigue: 2 } },
+  { id: "t_poison", cat: "Интриги", icon: "☠️", name: "Знаток ядов", desc: "+1 к скрытности.", effect: { poison: 1 } },
+  { id: "t_blackmail", cat: "Интриги", icon: "📜", name: "Шантажист", desc: "+2 к влиянию.", effect: { blackmail: 2 } },
+  { id: "t_maester", cat: "Мудрость", icon: "📚", name: "Ученик мейстера", desc: "+2 к интеллекту.", effect: { intellect: 2 } },
+  { id: "t_dragonlore", cat: "Мудрость", icon: "🐉", name: "Драконовед", desc: "+2 к драконьей крови.", effect: { dragonlore: 2 } },
+  { id: "t_healer", cat: "Мудрость", icon: "🌿", name: "Целитель", desc: "+1 к выносливости.", effect: { heal: 1 } },
+  { id: "t_strategy", cat: "Мудрость", icon: "♟️", name: "Стратег", desc: "+2 к броску в битве.", effect: { strategy: 2 } },
+  { id: "t_dragonblood", cat: "Кровь", icon: "🔥", name: "Драконья кровь", desc: "+3 к драконьей крови.", effect: { blood: 3 } },
+  { id: "t_fireproof", cat: "Кровь", icon: "🌋", name: "Не горит в огне", desc: "+2 к выносливости.", effect: { fireproof: 2 } },
+  { id: "t_dreamer", cat: "Кровь", icon: "👁️", name: "Драконьи сны", desc: "+1 к интеллекту.", effect: { dreamer: 1 } },
+  { id: "t_warg", cat: "Кровь", icon: "🐺", name: "Варг", desc: "+2 к ловкости.", effect: { warg: 2 } },
+  { id: "t_thief", cat: "Тень", icon: "🗝️", name: "Вор", desc: "+2 к ловкости.", effect: { thief: 2 } },
+  { id: "t_assassin", cat: "Тень", icon: "🔪", name: "Убийца", desc: "+3 к атаке из тени.", effect: { assassin: 3 } },
+  { id: "t_smuggler", cat: "Тень", icon: "📦", name: "Контрабандист", desc: "+1 к золоту.", effect: { smuggler: 1 } },
+  { id: "t_face", cat: "Тень", icon: "🎭", name: "Меняющий лица", desc: "+2 к скрытности.", effect: { face: 2 } },
+  { id: "t_wolf", cat: "Дух", icon: "🐺", name: "Волчья кровь", desc: "+2 к силе.", effect: { wolf: 2 } },
+  { id: "t_raven", cat: "Дух", icon: "🐦‍⬛", name: "Ворон", desc: "+2 к интеллекту.", effect: { raven: 2 } },
+  { id: "t_stag", cat: "Дух", icon: "🦌", name: "Олень", desc: "+2 к харизме.", effect: { stag: 2 } },
+  { id: "t_lion", cat: "Дух", icon: "🦁", name: "Лев", desc: "+2 к силе.", effect: { lion: 2 } }
+];
+const TALENT_CATEGORIES = ["Воинские", "Интриги", "Мудрость", "Кровь", "Тень", "Дух"];
+const TALENT_POINTS = 3;
+const STAT_POINTS = 12;
+const STAT_MAX = 5;
+
+// ================== 3D-СИСТЕМА ==================
+let scene, camera, renderer, clock;
+let playerMesh = null;
+let mapGroup = null;
+let mapMode = false;
+let cameraAngle = 0;
+let cameraPitch = 0.3;
+let cameraDistance = 6;
+let playerPosition = { x: 0, z: 0 };
+let keys = {};
+let npcMeshes = {};
+let particles = [];
+
+// Локации на карте (для 3D-карты)
+const MAP_LOCATIONS = [
+  { id: "dragonstone", name: "Драконий Камень", x: -18, z: -8, color: 0x4a0f0f, icon: "🐉" },
+  { id: "kingslanding", name: "Королевская Гавань", x: 8, z: 4, color: 0xd4a017, icon: "👑" },
+  { id: "winterfell", name: "Винтерфелл", x: -4, z: -22, color: 0x8b9dc3, icon: "🐺" },
+  { id: "casterly", name: "Утёс Кастерли", x: -22, z: 8, color: 0xd4a017, icon: "🦁" },
+  { id: "highgarden", name: "Хайгарден", x: 12, z: 18, color: 0x4ad68a, icon: "🌹" },
+  { id: "pyke", name: "Пайк", x: -24, z: -12, color: 0x555, icon: "🦑" },
+  { id: "stormends", name: "Штормовое", x: 16, z: 10, color: 0x2a3a5a, icon: "🦌" }
+];
+
+// ================== ИНИЦИАЛИЗАЦИЯ 3D ==================
+function init3D() {
+  const canvas = document.getElementById("three-canvas");
+  scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x1a0505, 0.025);
+
+  camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+  camera.position.set(0, 3, 6);
+
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.1;
+
+  clock = new THREE.Clock();
+
+  // Освещение — атмосфера Вестероса
+  const ambient = new THREE.AmbientLight(0x3a1a1a, 0.6);
+  scene.add(ambient);
+
+  const moonLight = new THREE.DirectionalLight(0x8a9ac3, 0.8);
+  moonLight.position.set(-10, 20, 10);
+  moonLight.castShadow = true;
+  moonLight.shadow.mapSize.set(2048, 2048);
+  moonLight.shadow.camera.left = -30;
+  moonLight.shadow.camera.right = 30;
+  moonLight.shadow.camera.top = 30;
+  moonLight.shadow.camera.bottom = -30;
+  scene.add(moonLight);
+
+  const fireLight = new THREE.PointLight(0xff6a2a, 2, 15);
+  fireLight.position.set(0, 2, 0);
+  scene.add(fireLight);
+  window.fireLight = fireLight;
+
+  const rimLight = new THREE.PointLight(0xd4a017, 1.5, 20);
+  rimLight.position.set(5, 5, -5);
+  scene.add(rimLight);
+
+  // Земля
+  const groundGeo = new THREE.PlaneGeometry(200, 200, 50, 50);
+  const groundMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1208, roughness: 0.95, metalness: 0.05
+  });
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // Холмы (выступы)
+  for (let i = 0; i < 20; i++) {
+    const hillGeo = new THREE.SphereGeometry(2 + Math.random() * 4, 8, 6);
+    const hillMat = new THREE.MeshStandardMaterial({ color: 0x1a1408, roughness: 1 });
+    const hill = new THREE.Mesh(hillGeo, hillMat);
+    hill.position.set(
+      (Math.random() - 0.5) * 60,
+      -1.5 + Math.random() * 0.5,
+      (Math.random() - 0.5) * 60 - 10
+    );
+    hill.scale.y = 0.4;
+    hill.receiveShadow = true;
+    scene.add(hill);
+  }
+
+  // Замок
+  buildCastle();
+
+  // Деревья
+  buildTrees();
+
+  // Факелы
+  buildTorches();
+
+  // Персонаж (пока невидимый — создадим при старте)
+  window.addEventListener("resize", onResize);
+  window.addEventListener("keydown", e => { keys[e.key.toLowerCase()] = true; });
+  window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
+
+  // Мышь для вращения камеры
+  let isDragging = false;
+  canvas.addEventListener("mousedown", e => { if (e.button === 0 && !mapMode) isDragging = true; });
+  canvas.addEventListener("mouseup", () => isDragging = false);
+  canvas.addEventListener("mousemove", e => {
+    if (isDragging && !mapMode) {
+      cameraAngle -= e.movementX * 0.005;
+      cameraPitch = Math.max(-0.3, Math.min(1.2, cameraPitch + e.movementY * 0.005));
+    }
+  });
+  canvas.addEventListener("wheel", e => {
+    if (!mapMode) {
+      cameraDistance = Math.max(3, Math.min(15, cameraDistance + e.deltaY * 0.01));
+    }
+  });
+
+  // Убираем загрузку
+  document.getElementById("loading-overlay").style.display = "none";
+  animate();
+}
+
+function buildCastle() {
+  const castleGroup = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x2a1a12, roughness: 0.9 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x0d0404, roughness: 0.8 });
+
+  // Центральная башня
+  const tower = new THREE.Mesh(new THREE.CylinderGeometry(2, 2.2, 8, 12), stoneMat);
+  tower.position.set(0, 4, -8);
+  tower.castShadow = true;
+  castleGroup.add(tower);
+
+  const towerRoof = new THREE.Mesh(new THREE.ConeGeometry(2.5, 3, 12), roofMat);
+  towerRoof.position.set(0, 9.5, -8);
+  towerRoof.castShadow = true;
+  castleGroup.add(towerRoof);
+
+  // Боковые башни
+  [-3.5, 3.5].forEach(x => {
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.7, 6, 10), stoneMat);
+    t.position.set(x, 3, -6);
+    t.castShadow = true;
+    castleGroup.add(t);
+    const r = new THREE.Mesh(new THREE.ConeGeometry(1.8, 2.5, 10), roofMat);
+    r.position.set(x, 7, -6);
+    r.castShadow = true;
+    castleGroup.add(r);
+  });
+
+  // Стены
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x3a2018, roughness: 0.95 });
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(10, 3, 0.6), wallMat);
+  wall.position.set(0, 1.5, -3);
+  wall.castShadow = true;
+  castleGroup.add(wall);
+
+  // Зубцы стен
+  for (let i = -4; i <= 4; i += 0.8) {
+    const merlon = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.5, 0.8), wallMat);
+    merlon.position.set(i, 3.25, -3);
+    merlon.castShadow = true;
+    castleGroup.add(merlon);
+  }
+
+  // Окна-огни
+  const windowMat = new THREE.MeshBasicMaterial({ color: 0xff6a2a });
+  const windowPositions = [[0, 5, -6.8], [0, 3, -6.8], [-3.5, 4, -5.2], [3.5, 4, -5.2]];
+  windowPositions.forEach(p => {
+    const w = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.6, 0.05), windowMat);
+    w.position.set(p[0], p[1], p[2]);
+    castleGroup.add(w);
+  });
+
+  castleGroup.position.set(0, 0, -8);
+  scene.add(castleGroup);
+}
+
+function buildTrees() {
+  const treeMat = new THREE.MeshStandardMaterial({ color: 0x0a0805, roughness: 1 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x1a0f08, roughness: 1 });
+  for (let i = 0; i < 15; i++) {
+    const angle = (i / 15) * Math.PI * 2;
+    const radius = 12 + Math.random() * 8;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius - 5;
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 1.5, 6), trunkMat);
+    trunk.position.set(x, 0.75, z);
+    trunk.castShadow = true;
+    scene.add(trunk);
+    const foliage = new THREE.Mesh(new THREE.ConeGeometry(1, 2.5, 8), treeMat);
+    foliage.position.set(x, 2.5, z);
+    foliage.castShadow = true;
+    scene.add(foliage);
+  }
+}
+
+function buildTorches() {
+  for (let i = 0; i < 6; i++) {
+    const angle = (i / 6) * Math.PI * 2;
+    const x = Math.cos(angle) * 6;
+    const z = Math.sin(angle) * 6 - 3;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2, 6), new THREE.MeshStandardMaterial({ color: 0x1a0f08 }));
+    pole.position.set(x, 1, z);
+    scene.add(pole);
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xff6a2a });
+    const flame = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), flameMat);
+    flame.position.set(x, 2.1, z);
+    scene.add(flame);
+    particles.push({ mesh: flame, baseY: 2.1, offset: Math.random() * 10 });
+    // Свет от факела
+    const light = new THREE.PointLight(0xff6a2a, 0.8, 6);
+    light.position.set(x, 2, z);
+    scene.add(light);
+  }
+}
+
+// ================== СОЗДАНИЕ 3D-ПЕРСОНАЖА ==================
+function createCharacter3D(appearance, clothes, gender = "М") {
+  const group = new THREE.Group();
+  const skinMat = new THREE.MeshStandardMaterial({ color: appearance.skin, roughness: 0.8 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: appearance.hair, roughness: 0.9 });
+  const clothesMat = new THREE.MeshStandardMaterial({ color: clothes.c3d, roughness: 0.85 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: clothes.t3d, roughness: 0.5, metalness: 0.3 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: appearance.eye, roughness: 0.2, metalness: 0.1 });
+
+  const buildWidth = { slim: 0.85, normal: 1, muscular: 1.15, heavy: 1.25 }[appearance.build] || 1;
+
+  // Торс
+  const torso = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.35 * buildWidth, 0.4 * buildWidth, 1.3, 12),
+    clothesMat
+  );
+  torso.position.y = 1.1;
+  torso.castShadow = true;
+  group.add(torso);
+
+  // Воротник (кант)
+  const collar = new THREE.Mesh(
+    new THREE.TorusGeometry(0.32 * buildWidth, 0.05, 8, 16),
+    trimMat
+  );
+  collar.position.y = 1.78;
+  collar.rotation.x = Math.PI / 2;
+  group.add(collar);
+
+  // Руки
+  [-0.42, 0.42].forEach(x => {
+    const arm = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.1, 0.12, 1, 8),
+      clothesMat
+    );
+    arm.position.set(x * buildWidth, 1.2, 0);
+    arm.castShadow = true;
+    group.add(arm);
+
+    // Кисти
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), skinMat);
+    hand.position.set(x * buildWidth, 0.65, 0);
+    group.add(hand);
+  });
+
+  // Ноги
+  [-0.15, 0.15].forEach(x => {
+    const leg = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.13, 0.15, 1, 8),
+      clothesMat
+    );
+    leg.position.set(x * buildWidth, 0.45, 0);
+    leg.castShadow = true;
+    group.add(leg);
+
+    // Обувь
+    const boot = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.15, 0.35),
+      new THREE.MeshStandardMaterial({ color: 0x1a0f08, roughness: 0.9 })
+    );
+    boot.position.set(x * buildWidth, 0.08, 0.05);
+    boot.castShadow = true;
+    group.add(boot);
+  });
+
+  // Голова
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.28, 16, 12),
+    skinMat
+  );
+  head.position.y = 2.05;
+  head.castShadow = true;
+  group.add(head);
+
+  // Волосы
+  if (appearance.hairstyle !== "bald") {
+    const hairCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.3, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6),
+      hairMat
+    );
+    hairCap.position.y = 2.1;
+    group.add(hairCap);
+
+    if (appearance.hairstyle === "long") {
+      [-0.22, 0.22].forEach(x => {
+        const lock = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.08, 0.06, 0.7, 8),
+          hairMat
+        );
+        lock.position.set(x, 1.75, 0.1);
+        group.add(lock);
+      });
+    } else if (appearance.hairstyle === "braid") {
+      const braid = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, 0.03, 0.8, 8),
+        hairMat
+      );
+      braid.position.set(0, 1.5, 0.25);
+      group.add(braid);
+    }
+  }
+
+  // Глаза
+  [-0.1, 0.1].forEach(x => {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), eyeMat);
+    eye.position.set(x, 2.08, 0.25);
+    group.add(eye);
+  });
+
+  // Шрамы
+  if (appearance.scars !== "none") {
+    const scarMat = new THREE.MeshStandardMaterial({ color: 0x7a2a2a });
+    if (appearance.scars === "cheek") {
+      const scar = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.15, 0.02), scarMat);
+      scar.position.set(-0.12, 1.95, 0.25);
+      group.add(scar);
+    } else if (appearance.scars === "eye") {
+      const scar = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.2, 0.02), scarMat);
+      scar.position.set(-0.05, 2.05, 0.26);
+      scar.rotation.z = 0.3;
+      group.add(scar);
+    }
+  }
+
+  // Оружие на поясе (меч)
+  const swordMat = new THREE.MeshStandardMaterial({ color: 0x8b9dc3, metalness: 0.9, roughness: 0.2 });
+  const sword = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.9, 0.02), swordMat);
+  sword.position.set(0.45, 0.9, 0.3);
+  sword.rotation.z = 0.2;
+  group.add(sword);
+  const hilt = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.05, 0.05), new THREE.MeshStandardMaterial({ color: 0xd4a017 }));
+  hilt.position.set(0.45, 1.35, 0.3);
+  group.add(hilt);
+
+  // Плащ (если выбран)
+  if (clothes.id === "cloak" || clothes.id === "dragon") {
+    const cloakMat = new THREE.MeshStandardMaterial({ color: clothes.t3d, roughness: 0.95, side: THREE.DoubleSide });
+    const cloak = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.6), cloakMat);
+    cloak.position.set(0, 1.2, -0.35);
+    cloak.rotation.y = Math.PI;
+    group.add(cloak);
+  }
+
+  // Женские формы
+  if (gender === "Ж") {
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), clothesMat);
+    chest.position.set(0, 1.5, 0.15);
+    chest.scale.set(1.3, 0.7, 0.7);
+    group.add(chest);
+  }
+
+  return group;
+}
+
+// ================== СОЗДАНИЕ NPC (главные герои) ==================
+function createNPC3D(name, x, z, colors) {
+  const group = new THREE.Group();
+  const skinMat = new THREE.MeshStandardMaterial({ color: colors.skin, roughness: 0.8 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: colors.hair, roughness: 0.9 });
+  const clothesMat = new THREE.MeshStandardMaterial({ color: colors.clothes, roughness: 0.85 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: colors.trim, roughness: 0.5, metalness: 0.3 });
+
+  // Торс
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.4, 1.3, 12), clothesMat);
+  torso.position.y = 1.1;
+  torso.castShadow = true;
+  group.add(torso);
+
+  // Воротник
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.05, 8, 16), trimMat);
+  collar.position.y = 1.78; collar.rotation.x = Math.PI / 2;
+  group.add(collar);
+
+  // Руки
+  [-0.42, 0.42].forEach(xx => {
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 1, 8), clothesMat);
+    arm.position.set(xx, 1.2, 0); arm.castShadow = true;
+    group.add(arm);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), skinMat);
+    hand.position.set(xx, 0.65, 0);
+    group.add(hand);
+  });
+
+  // Ноги
+  [-0.15, 0.15].forEach(xx => {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 1, 8), clothesMat);
+    leg.position.set(xx, 0.45, 0); leg.castShadow = true;
+    group.add(leg);
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.15, 0.35), new THREE.MeshStandardMaterial({ color: 0x1a0f08 }));
+    boot.position.set(xx, 0.08, 0.05);
+    group.add(boot);
+  });
+
+  // Голова
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), skinMat);
+  head.position.y = 2.05; head.castShadow = true;
+  group.add(head);
+
+  // Волосы
+  if (colors.hairStyle === "long") {
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), hairMat);
+    hairCap.position.y = 2.1;
+    group.add(hairCap);
+    [-0.22, 0.22].forEach(xx => {
+      const lock = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 1.0, 8), hairMat);
+      lock.position.set(xx, 1.6, 0.1);
+      group.add(lock);
+    });
+  } else if (colors.hairStyle === "braid") {
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), hairMat);
+    hairCap.position.y = 2.1;
+    group.add(hairCap);
+    const braid = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.04, 0.9, 8), hairMat);
+    braid.position.set(0, 1.4, 0.25);
+    group.add(braid);
+  } else if (colors.hairStyle === "short") {
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
+    hairCap.position.y = 2.08;
+    group.add(hairCap);
+  } else if (colors.hairStyle === "bald") {
+    // лысый
+  }
+
+  // Глаза
+  [-0.1, 0.1].forEach(xx => {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshStandardMaterial({ color: 0x111 }));
+    eye.position.set(xx, 2.08, 0.25);
+    group.add(eye);
+  });
+
+  // Плащ
+  if (colors.cloak) {
+    const cloakMat = new THREE.MeshStandardMaterial({ color: colors.cloak, roughness: 0.95, side: THREE.DoubleSide });
+    const cloak = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.7), cloakMat);
+    cloak.position.set(0, 1.15, -0.35);
+    cloak.rotation.y = Math.PI;
+    group.add(cloak);
+  }
+
+  group.position.set(x, 0, z);
+  group.userData = { name, description: colors.description };
+  scene.add(group);
+  npcMeshes[name] = group;
+  return group;
+}
+
+function spawnNPCs() {
+  // Рейнира — серебряные волосы, красно-чёрное платье Таргариенов
+  createNPC3D("Рейнира", -3, 2, {
+    skin: 0xf5d6c6, hair: 0xe8e8e8, clothes: 0x1a0a0a, trim: 0xd4a017,
+    cloak: 0x7a1f1f, hairStyle: "long",
+    description: "Принцесса, наследница Железного трона"
+  });
+
+  // Деймон — тёмные волосы, чёрный плащ
+  createNPC3D("Деймон", 3, 2, {
+    skin: 0xe8b89a, hair: 0x1a0f08, clothes: 0x0d0404, trim: 0x8b9dc3,
+    cloak: 0x0a0202, hairStyle: "short",
+    description: "Принц-консорт, Рogue-принц"
+  });
+
+  // Алисента — каштановые волосы, зелёное платье
+  createNPC3D("Алисента", -5, -1, {
+    skin: 0xf5d6c6, hair: 0x5c3317, clothes: 0x1a4a2a, trim: 0xd4a017,
+    cloak: 0x0a2a15, hairStyle: "braid",
+    description: "Королева, мать Эйгона II"
+  });
+
+  // Кристон — тёмные волосы, доспехи
+  createNPC3D("Кристон", 5, -1, {
+    skin: 0xe8b89a, hair: 0x1a0f08, clothes: 0x555a60, trim: 0xd4a017,
+    cloak: null, hairStyle: "short",
+    description: "Лорд-командующий Королевской гвардии"
+  });
+
+  // Лейнор — серебряные волосы, морской плащ
+  createNPC3D("Лейнор", 0, -5, {
+    skin: 0xd4a373, hair: 0xe8e8e8, clothes: 0x1a3a5a, trim: 0x4a8aff,
+    cloak: 0x0a1a3a, hairStyle: "long",
+    description: "Наследник Веларионов"
+  });
+}
+
+// ================== АНИМАЦИЯ ==================
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+  const t = clock.getElapsedTime();
+
+  if (mapMode) {
+    // Вращение карты
+    if (mapGroup) {
+      mapGroup.rotation.y += dt * 0.15;
+    }
+  } else {
+    // Управление персонажем
+    if (playerMesh) {
+      const speed = 3;
+      let dx = 0, dz = 0;
+      if (keys["w"] || keys["ц"]) dz -= 1;
+      if (keys["s"] || keys["ы"]) dz += 1;
+      if (keys["a"] || keys["ф"]) dx -= 1;
+      if (keys["d"] || keys["в"]) dx += 1;
+      if (dx !== 0 || dz !== 0) {
+        const len = Math.sqrt(dx * dx + dz * dz);
+        dx = dx / len * speed * dt;
+        dz = dz / len * speed * dt;
+        // поворот в сторону камеры
+        const cos = Math.cos(cameraAngle), sin = Math.sin(cameraAngle);
+        const worldDx = dx * cos - dz * sin;
+        const worldDz = dx * sin + dz * cos;
+        playerPosition.x += worldDx;
+        playerPosition.z += worldDz;
+        // ограничение
+        playerPosition.x = Math.max(-25, Math.min(25, playerPosition.x));
+        playerPosition.z = Math.max(-25, Math.min(15, playerPosition.z));
+        playerMesh.position.set(playerPosition.x, 0, playerPosition.z);
+        // анимация ходьбы
+        playerMesh.rotation.y = Math.atan2(worldDx, worldDz);
+        playerMesh.position.y = Math.abs(Math.sin(t * 8)) * 0.05;
+      } else {
+        // idle
+        playerMesh.position.y = Math.sin(t * 2) * 0.02;
+      }
+
+      // Камера от третьего лица
+      const camX = playerPosition.x + Math.sin(cameraAngle) * cameraDistance;
+      const camZ = playerPosition.z + Math.cos(cameraAngle) * cameraDistance;
+      const camY = 2.5 + cameraPitch * 4;
+      camera.position.lerp(new THREE.Vector3(camX, camY, camZ), 0.1);
+      camera.lookAt(playerPosition.x, 1.6, playerPosition.z);
+    }
+
+    // Анимация факелов
+    particles.forEach(p => {
+      if (p.mesh) {
+        p.mesh.position.y = p.baseY + Math.sin(t * 5 + p.offset) * 0.05;
+        p.mesh.scale.setScalar(1 + Math.sin(t * 8 + p.offset) * 0.1);
+      }
+    });
+    if (window.fireLight) {
+      window.fireLight.intensity = 1.8 + Math.sin(t * 7) * 0.4;
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+
+function onResize() {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+// ================== 3D-КАРТА ==================
+function toggleMap() {
+  if (!state) { alert("Сначала начните игру"); return; }
+  if (mapMode) closeMap();
+  else openMap();
+}
+
+function openMap() {
+  mapMode = true;
+  document.getElementById("three-canvas").classList.add("map-mode");
+  document.getElementById("map-locations").style.display = "block";
+  document.getElementById("map-controls").style.display = "flex";
+  document.getElementById("dialogue-box").classList.remove("visible");
+  // Убираем персонажа и NPC
+  if (playerMesh) playerMesh.visible = false;
+  Object.values(npcMeshes).forEach(n => n.visible = false);
+  // Создаём карту
+  buildMap();
+  renderMapLocationsList();
+  // Камера сверху
+  camera.position.set(0, 30, 30);
+  camera.lookAt(0, 0, 0);
+  cameraAngle = 0;
+}
+
+function closeMap() {
+  mapMode = false;
+  document.getElementById("three-canvas").classList.remove("map-mode");
+  document.getElementById("map-locations").style.display = "none";
+  document.getElementById("map-controls").style.display = "none";
+  if (playerMesh) playerMesh.visible = true;
+  Object.values(npcMeshes).forEach(n => n.visible = true);
+  if (mapGroup) { scene.remove(mapGroup); mapGroup = null; }
+  // Возвращаем камеру
+  camera.position.set(playerPosition.x, 2.5, playerPosition.z + 6);
+}
+
+function resetMapView() {
+  if (mapGroup) mapGroup.rotation.y = 0;
+  camera.position.set(0, 30, 30);
+  camera.lookAt(0, 0, 0);
+}
+
+function buildMap() {
+  if (mapGroup) scene.remove(mapGroup);
+  mapGroup = new THREE.Group();
+
+  // Пергамент-основа
+  const mapMat = new THREE.MeshStandardMaterial({ color: 0xd4b88a, roughness: 0.95 });
+  const mapBase = new THREE.Mesh(new THREE.CylinderGeometry(28, 28, 0.5, 64), mapMat);
+  mapBase.position.y = -0.25;
+  mapBase.receiveShadow = true;
+  mapGroup.add(mapBase);
+
+  // Континент (Вестерос) — грубая форма из кубов
+  const landMat = new THREE.MeshStandardMaterial({ color: 0x8b6f47, roughness: 0.9 });
+  const landPoints = [
+    [-4, -22, 3, 3], // Винтерфелл
+    [-18, -8, 2, 2], // Драконий Камень
+    [8, 4, 4, 4], // Королевская Гавань
+    [-22, 8, 3, 3], // Утёс Кастерли
+    [12, 18, 3, 3], // Хайгарден
+    [-24, -12, 2, 2], // Пайк
+    [16, 10, 3, 3], // Штормовое
+  ];
+  landPoints.forEach(([x, z, w, d]) => {
+    const land = new THREE.Mesh(new THREE.BoxGeometry(w, 0.3, d), landMat);
+    land.position.set(x, 0.05, z);
+    land.receiveShadow = true;
+    mapGroup.add(land);
+  });
+
+  // Локации — маркеры
+  MAP_LOCATIONS.forEach(loc => {
+    // Башня
+    const towerMat = new THREE.MeshStandardMaterial({ color: loc.color, roughness: 0.7 });
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.5, 2, 8), towerMat);
+    tower.position.set(loc.x, 1.15, loc.z);
+    tower.castShadow = true;
+    mapGroup.add(tower);
+    // Крыша
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.6, 1, 8), new THREE.MeshStandardMaterial({ color: 0x1a0505 }));
+    roof.position.set(loc.x, 2.65, loc.z);
+    mapGroup.add(roof);
+    // Флаг
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.3), new THREE.MeshStandardMaterial({ color: loc.color, side: THREE.DoubleSide }));
+    flag.position.set(loc.x + 0.25, 3.2, loc.z);
+    mapGroup.add(flag);
+    // Свет
+    const light = new THREE.PointLight(loc.color, 1, 6);
+    light.position.set(loc.x, 3, loc.z);
+    mapGroup.add(light);
+  });
+
+  // Дороги (линии)
+  const roadMat = new THREE.LineBasicMaterial({ color: 0x3a1a0a });
+  const roadPoints = [
+    [-4, -22, 0.2], [-10, -14, 0.2], [-18, -8, 0.2],
+    [-18, -8, 0.2], [-20, 0, 0.2], [-22, 8, 0.2],
+    [8, 4, 0.2], [12, 12, 0.2], [12, 18, 0.2],
+    [8, 4, 0.2], [12, 7, 0.2], [16, 10, 0.2],
+    [-4, -22, 0.2], [0, -10, 0.2], [8, 4, 0.2],
+    [-18, -8, 0.2], [-20, -10, 0.2], [-24, -12, 0.2],
+  ];
+  for (let i = 0; i < roadPoints.length; i += 3) {
+    const geo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(roadPoints[i][0], 0.35, roadPoints[i][1]),
+      new THREE.Vector3(roadPoints[i+1][0], 0.35, roadPoints[i+1][1]),
+    ]);
+    const line = new THREE.Line(geo, roadMat);
+    mapGroup.add(line);
+  }
+
+  // Компас на карте
+  const compassMat = new THREE.MeshStandardMaterial({ color: 0xd4a017, metalness: 0.5, roughness: 0.3 });
+  const compassBase = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 0.1, 32), compassMat);
+  compassBase.position.set(22, 0.4, -20);
+  mapGroup.add(compassBase);
+  // Стрелка N
+  const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1.5, 4), new THREE.MeshStandardMaterial({ color: 0x7a1f1f }));
+  arrow.position.set(22, 0.9, -20);
+  arrow.rotation.x = Math.PI / 2;
+  mapGroup.add(arrow);
+
+  // Облака/туман
+  for (let i = 0; i < 10; i++) {
+    const cloud = new THREE.Mesh(
+      new THREE.SphereGeometry(1.5 + Math.random() * 2, 8, 6),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.15 })
+    );
+    cloud.position.set((Math.random() - 0.5) * 50, 5 + Math.random() * 5, (Math.random() - 0.5) * 50);
+    mapGroup.add(cloud);
+  }
+
+  scene.add(mapGroup);
+}
+
+function renderMapLocationsList() {
+  const list = document.getElementById("map-loc-list");
+  list.innerHTML = "";
+  MAP_LOCATIONS.forEach(loc => {
+    const btn = document.createElement("button");
+    btn.className = "map-loc-btn";
+    btn.innerHTML = `${loc.icon} ${loc.name}`;
+    btn.onclick = () => {
+      // Перелёт камеры к локации
+      camera.position.set(loc.x + 8, 12, loc.z + 8);
+      camera.lookAt(loc.x, 1, loc.z);
+    };
+    list.appendChild(btn);
+  });
+}
+
+// ================== СОСТОЯНИЕ ==================
+let state = null;
+let appearance = { skin: "#e8b89a", hair: "#5c3317", eye: "#4a90d9", hairstyle: "short", build: "normal", scars: "none" };
+let selectedClothes = "cloak";
+let abilityChoices = {};
+let selectedTalents = [];
+let statPointsLeft = STAT_POINTS;
+let statValues = {};
+let sceneQueue = [];
+let charScreenOpen = false;
+
+// ================== НАВИГАЦИЯ ==================
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  if (id === 'screen-char') charScreenOpen = true;
+}
+function closeScreens() { document.querySelectorAll('.screen').forEach(s => s.classList.remove('active')); charScreenOpen = false; }
+function toggleCharacterScreen() {
+  if (charScreenOpen) closeScreens();
+  else { renderCharacterScreen(); showScreen('screen-char'); }
+}
+function showTab(event, id) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+  event.target.classList.add('active');
+  document.getElementById(id).classList.add('active');
+}
+
+// ================== 2D-АВАТАР (для редактора) ==================
+function renderAvatar(svgEl, ap, age = 7, clothesId = "cloak", gender = "М") {
+  if (!svgEl) return;
+  const scale = age <= 10 ? 0.55 : age <= 15 ? 0.75 : age <= 20 ? 0.92 : 1.0;
+  const buildW = { slim: 0.85, normal: 1, muscular: 1.12, heavy: 1.2 }[ap.build] || 1;
+  const w = 62 * buildW * scale;
+  const clothes = CLOTHES.find(c => c.id === clothesId) || CLOTHES[0];
+  const headR = 34 * scale;
+  const headY = 70 * scale + 20;
+  const bodyY = 220 - 100 * scale;
+  svgEl.innerHTML = `
+    <rect x="${80 - w/2}" y="${bodyY}" width="${w}" height="${100*scale}" fill="${clothes.color}" rx="10"/>
+    <rect x="${80 - w/2}" y="${bodyY}" width="${w}" height="${100*scale}" fill="none" stroke="${clothes.trim}" stroke-width="2" rx="10"/>
+    <ellipse cx="80" cy="${headY}" rx="${headR}" ry="${headR * 1.12}" fill="${ap.skin}" stroke="rgba(0,0,0,0.3)" stroke-width="0.8"/>
+    <ellipse cx="${80 - 12*scale}" cy="${headY - 2*scale}" rx="${5.5*scale}" ry="${4*scale}" fill="#fff"/>
+    <ellipse cx="${80 + 12*scale}" cy="${headY - 2*scale}" rx="${5.5*scale}" ry="${4*scale}" fill="#fff"/>
+    <circle cx="${80 - 12*scale}" cy="${headY - 2*scale}" r="${2.5*scale}" fill="${ap.eye}"/>
+    <circle cx="${80 + 12*scale}" cy="${headY - 2*scale}" r="${2.5*scale}" fill="${ap.eye}"/>
+    <path d="M ${80 - 7*scale} ${headY + 16*scale} Q ${80} ${headY + 20*scale} ${80 + 7*scale} ${headY + 16*scale}" stroke="#7a2a2a" stroke-width="${1.5*scale}" fill="none" stroke-linecap="round"/>
+  `;
+}
+
+// ================== ПАЛИТРЫ ==================
+function renderColorPickers() { renderPicker("skin-colors", SKIN_COLORS, "skin"); renderPicker("hair-colors", HAIR_COLORS, "hair"); renderPicker("eye-colors", EYE_COLORS, "eye"); }
+function renderPicker(containerId, colors, key) {
+  const c = document.getElementById(containerId); c.innerHTML = "";
+  colors.forEach(col => {
+    const div = document.createElement("div");
+    div.className = "color-swatch" + (appearance[key] === col ? " selected" : "");
+    div.style.background = col;
+    div.onclick = () => {
+      appearance[key] = col; renderColorPickers();
+      renderAvatar(document.getElementById("avatar-preview"), appearance, 7, selectedClothes, document.getElementById("c-gender").value);
+    };
+    c.appendChild(div);
+  });
+}
+
+// ================== ОДЕЖДА ==================
+function renderClothesGrid() {
+  const g = document.getElementById("clothes-grid"); g.innerHTML = "";
+  CLOTHES.forEach(cl => {
+    const card = document.createElement("div");
+    card.className = "clothes-card" + (selectedClothes === cl.id ? " selected" : "");
+    card.innerHTML = `<svg class="clothes-preview" viewBox="0 0 60 90"><rect x="10" y="10" width="40" height="70" fill="${cl.color}" stroke="${cl.trim}" stroke-width="2" rx="6"/><line x1="30" y1="15" x2="30" y2="75" stroke="${cl.trim}" stroke-width="1"/><circle cx="30" cy="30" r="4" fill="${cl.trim}" opacity="0.6"/></svg><div class="clothes-name">${cl.name}</div><div class="clothes-bonus">${cl.desc}</div>`;
+    card.onclick = () => { selectedClothes = cl.id; renderClothesGrid(); renderAvatar(document.getElementById("avatar-preview"), appearance, 7, selectedClothes, document.getElementById("c-gender").value); };
+    g.appendChild(card);
+  });
+}
+
+// ================== ХАРАКТЕРИСТИКИ ==================
+function initStatValues() { statValues = {}; STATS.forEach(s => statValues[s] = 0); statPointsLeft = STAT_POINTS; }
+function renderStatInputs() {
+  if (Object.keys(statValues).length === 0) initStatValues();
+  const container = document.getElementById("stats-container"); container.innerHTML = "";
+  STATS.forEach(stat => {
+    const row = document.createElement("div");
+    row.className = "stats-row";
+    row.innerHTML = `<label>${STAT_LABELS[stat]}</label><div class="stat-controls"><button class="stat-btn" onclick="changeStat('${stat}', -1)">−</button><span class="stat-value" id="val-${stat}">${statValues[stat]}</span><button class="stat-btn" onclick="changeStat('${stat}', 1)">+</button><span class="stat-max">/ ${STAT_MAX}</span></div>`;
+    container.appendChild(row);
+  });
+  updatePointsBar();
+}
+function changeStat(stat, delta) {
+  if (delta > 0) { if (statPointsLeft <= 0 || statValues[stat] >= STAT_MAX) return; statValues[stat]++; statPointsLeft--; }
+  else { if (statValues[stat] <= 0) return; statValues[stat]--; statPointsLeft++; }
+  renderStatInputs();
+}
+function updatePointsBar() {
+  const el = document.getElementById("points-left"); if (!el) return;
+  el.textContent = statPointsLeft; el.classList.remove("warn", "zero");
+  if (statPointsLeft === 0) el.classList.add("zero");
+  else if (statPointsLeft <= 3) el.classList.add("warn");
+}
+
+// ================== ТАЛАНТЫ ==================
+function renderTalents() {
+  const container = document.getElementById("talents-container"); container.innerHTML = "";
+  TALENT_CATEGORIES.forEach(cat => {
+    const catTalents = TALENTS.filter(t => t.cat === cat);
+    const block = document.createElement("div"); block.className = "talent-category";
+    block.innerHTML = `<h2>${cat}</h2>`;
+    const grid = document.createElement("div"); grid.className = "talent-grid";
+    catTalents.forEach(t => {
+      const isSelected = selectedTalents.includes(t.id);
+      const isUnavailable = !isSelected && selectedTalents.length >= TALENT_POINTS;
+      const card = document.createElement("div");
+      card.className = "talent-card" + (isSelected ? " selected" : "") + (isUnavailable ? " unavailable" : "");
+      card.innerHTML = `${isSelected ? '<div class="talent-badge">✓ ВЫБРАНО</div>' : ''}<div class="talent-icon">${t.icon}</div><div class="talent-name">${t.name}</div><div class="talent-desc">${t.desc}</div>`;
+      card.onclick = () => toggleTalent(t.id);
+      grid.appendChild(card);
+    });
+    block.appendChild(grid); container.appendChild(block);
+  });
+  updateTalentsBar();
+}
+function toggleTalent(id) {
+  if (selectedTalents.includes(id)) selectedTalents = selectedTalents.filter(x => x !== id);
+  else { if (selectedTalents.length >= TALENT_POINTS) return; selectedTalents.push(id); }
+  renderTalents();
+}
+function updateTalentsBar() {
+  const el = document.getElementById("talents-left"); if (!el) return;
+  const left = TALENT_POINTS - selectedTalents.length;
+  el.textContent = left; el.classList.toggle("zero", left === 0);
+}
+function goToTalents() {
+  if (statPointsLeft > 0) { if (!confirm(`У вас осталось ${statPointsLeft} нераспределённых очков. Продолжить?`)) return; }
+  showScreen("screen-talents"); renderTalents();
+}
+
+// ================== СПОСОБНОСТИ ==================
+function goToAbilities() { showScreen('screen-abilities'); renderAbilities(); }
+function renderAbilities() {
+  const container = document.getElementById("ability-picks"); container.innerHTML = "";
+  ABILITY_PICKS.forEach((pick, idx) => {
+    const block = document.createElement("div"); block.style.marginBottom = "22px";
+    block.innerHTML = `<h2>${pick.title}</h2>`;
+    const grid = document.createElement("div"); grid.style.display = "grid"; grid.style.gridTemplateColumns = "1fr 1fr"; grid.style.gap = "14px";
+    pick.options.forEach(opt => {
+      const card = document.createElement("div");
+      card.className = "ability-card" + (abilityChoices[idx] === opt.id ? " selected" : "");
+      card.innerHTML = `<div class="ability-icon">${opt.icon}</div><div class="ability-name">${opt.name}</div><div class="ability-desc">${opt.desc}</div><div class="ability-pick">${abilityChoices[idx] === opt.id ? '✓ Выбрано' : 'Нажмите'}</div>`;
+      card.onclick = () => { abilityChoices[idx] = opt.id; renderAbilities(); };
+      grid.appendChild(card);
+    });
+    block.appendChild(grid); container.appendChild(block);
+  });
+}
+function applyFemaleDifficulty() {
+  if (state.gender === "Ж") {
+    state.stats["сила"] = Math.max(0, state.stats["сила"] - 1);
+    state.stats["выносливость"] = Math.max(0, state.stats["выносливость"] - 1);
+    state.stats["харизма"] += 1;
+    state.femalePenalty = true;
+  } else state.femalePenalty = false;
+}
+
+// ================== ЗАВЕРШЕНИЕ СОЗДАНИЯ ==================
+function finishCreate() {
+  if (selectedTalents.length < TALENT_POINTS) { if (!confirm(`Выбрано ${selectedTalents.length} из ${TALENT_POINTS} талантов. Продолжить?`)) return; }
+  const name = document.getElementById("c-name").value.trim() || "Безымянный";
+  let house = document.getElementById("c-house").value;
+  if (house === "СВОЙ ДОМ") {
+    house = document.getElementById("c-house-custom").value.trim() || "Дом Безымянных";
+    HOUSES[house] = { "девиз": "Мы помним", "бонус": { "харизма": 1, "интеллект": 1 }, color: 0x555 };
+  }
+  let land = document.getElementById("c-land").value;
+  if (land === "СВОИ ЗЕМЛИ") land = document.getElementById("c-land-custom").value.trim() || "Забытые земли";
+  const origin = document.getElementById("c-origin").value;
+  const baseStats = {}; STATS.forEach(s => baseStats[s] = statValues[s] || 0);
+  const relations = {}; REL_NAMES.forEach(n => relations[n] = { type: "нейтралитет", value: 0 });
+  const clothes = CLOTHES.find(c => c.id === selectedClothes) || CLOTHES[0];
+
+  state = {
+    name, gender: document.getElementById("c-gender").value,
+    race: document.getElementById("c-race").value, origin, house, land,
+    weapon: document.getElementById("c-weapon").value,
+    bow: document.getElementById("c-bow").value,
+    clothesId: selectedClothes, clothesName: clothes.name,
+    stats: baseStats, appearance: { ...appearance },
+    relations, abilities: {}, talents: [...selectedTalents],
+    faction: "Нейтрал", dragon: null, age: 7, gold: 10,
+    quests: [], sceneIndex: 0, completedQuests: [], flags: {},
+    hp: 100, mp: 100, st: 100, maxHp: 100, maxMp: 100, maxSt: 100
+  };
+  Object.entries(HOUSES[house].бонус).forEach(([k, v]) => { if (state.stats[k] !== undefined) state.stats[k] += v; });
+  Object.entries(ORIGINS[origin]).forEach(([k, v]) => { if (state.stats[k] !== undefined) state.stats[k] += v; });
+  Object.entries(clothes.bonus).forEach(([k, v]) => { if (state.stats[k] !== undefined) state.stats[k] += v; });
+  ABILITY_PICKS.forEach((pick, idx) => {
+    const chosen = abilityChoices[idx];
+    if (chosen) { const opt = pick.options.find(o => o.id === chosen); if (opt) { opt.effect(state); state.abilities[opt.id] = opt.name; } }
+  });
+  state.talentBonuses = {};
+  selectedTalents.forEach(id => {
+    const t = TALENTS.find(x => x.id === id);
+    if (t && t.effect) Object.entries(t.effect).forEach(([k, v]) => { state.talentBonuses[k] = (state.talentBonuses[k] || 0) + v; });
+  });
+  applyFemaleDifficulty();
+  state.maxHp = 100 + state.stats["выносливость"] * 10 + (state.talentBonuses.defense || 0) * 5;
+  state.maxMp = 100 + state.stats["интеллект"] * 10;
+  state.maxSt = 100 + state.stats["ловкость"] * 10;
+  state.hp = state.maxHp; state.mp = state.maxMp; state.st = state.maxSt;
+  initQuests();
+  saveGame();
+  // Создаём 3D-персонажа и NPC
+  spawnPlayer3D();
+  spawnNPCs();
+  startStory();
+}
+
+function spawnPlayer3D() {
+  if (playerMesh) scene.remove(playerMesh);
+  const clothes = CLOTHES.find(c => c.id === state.clothesId) || CLOTHES[0];
+  // Конвертируем hex-цвета из строк в числа
+  const ap = {
+    skin: parseInt(state.appearance.skin.replace('#', '0x')),
+    hair: parseInt(state.appearance.hair.replace('#', '0x')),
+    eye: parseInt(state.appearance.eye.replace('#', '0x')),
+    hairstyle: state.appearance.hairstyle,
+    build: state.appearance.build,
+    scars: state.appearance.scars
+  };
+  playerMesh = createCharacter3D(ap, clothes, state.gender);
+  playerMesh.position.set(0, 0, 0);
+  scene.add(playerMesh);
+  playerPosition = { x: 0, z: 0 };
+  cameraAngle = 0;
+  cameraPitch = 0.3;
+  cameraDistance = 6;
+}
+
+// ================== КВЕСТЫ / ОТНОШЕНИЯ ==================
+function initQuests() {
+  state.quests = [
+    { id: "q1", title: "Первый клинок", desc: "Научись держать меч.", reward: "+1 сила", done: false },
+    { id: "q2", title: "Тайна мейстера", desc: "Найди редкую книгу.", reward: "+1 интеллект, +5 золота", done: false },
+    { id: "q3", title: "Драконье яйцо", desc: "Пробуди дракона.", reward: "Дракон", done: false },
+    { id: "q4", title: "Сердце Рейниры", desc: "Доверие Рейниры ≥50.", reward: "Романтика", done: false },
+    { id: "q5", title: "Враг Кристона", desc: "Вражда с Кристоном ≥30.", reward: "+2 к бою", done: false }
+  ];
+}
+function completeQuest(id) {
+  const q = state.quests.find(x => x.id === id);
+  if (q && !q.done) { q.done = true; state.completedQuests.push(id); return true; }
+  return false;
+}
+function changeRelation(name, type, delta) {
+  const r = state.relations[name]; if (!r) return;
+  if (r.type !== type) { r.value = Math.floor(r.value / 2) + delta; r.type = type; }
+  else { r.value = Math.max(0, Math.min(100, r.value + delta)); }
+  if (r.value >= 60 && r.type === "нейтралитет") r.type = "дружба";
+  if (r.value < 0) r.type = "вражда";
+  if (type === "романтика" && r.value >= 50) r.type = "романтика";
+}
+function hasTalent(id) { return state.talents && state.talents.includes(id); }
+function talentBonus(key) { return (state.talentBonuses && state.talentBonuses[key]) || 0; }
+
+// ================== СОХРАНЕНИЕ ==================
+function saveGame() { localStorage.setItem("dragonsblood_v6_save", JSON.stringify(state)); const btn = document.getElementById("btn-continue"); if (btn) btn.disabled = false; }
+function loadGame() {
+  const data = localStorage.getItem("dragonsblood_v6_save"); if (!data) return null;
+  state = JSON.parse(data);
+  if (!state.appearance) state.appearance = { ...appearance };
+  if (!state.relations) { state.relations = {}; REL_NAMES.forEach(n => state.relations[n] = { type: "нейтралитет", value: 0 }); }
+  if (!state.quests) initQuests();
+  if (!state.talents) state.talents = [];
+  if (!state.talentBonuses) state.talentBonuses = {};
+  if (state.hp === undefined) { state.hp = 100; state.mp = 100; state.st = 100; state.maxHp = 100; state.maxMp = 100; state.maxSt = 100; }
+  return state;
+}
+function continueGame() {
+  const s = loadGame(); if (!s) { alert("Сохранение не найдено"); return; }
+  closeScreens();
+  spawnPlayer3D(); spawnNPCs();
+  if (s.sceneIndex < sceneQueue.length) playNextScene();
+  else { renderCharacterScreen(); showScreen("screen-char"); }
+}
+function newGamePlus() { localStorage.removeItem("dragonsblood_v6_save"); location.reload(); }
+
+// ================== HUD / СЦЕНА ==================
+function updateHUD() {
+  if (!state) return;
+  document.getElementById("hud-location").textContent = state.land || "Вестерос";
+  document.getElementById("hud-info").innerHTML = `
+    <div>👤 ${state.name} (${state.age} лет)</div>
+    <div>💰 ${state.gold} зол.</div>
+    <div>🗡 ${state.weapon}</div>
+    ${state.dragon ? `<div class="fire">🐉 ${state.dragon}</div>` : ''}
+  `;
+  const hpPct = Math.max(0, Math.min(100, state.hp / state.maxHp * 100));
+  const mpPct = Math.max(0, Math.min(100, state.mp / state.maxMp * 100));
+  const stPct = Math.max(0, Math.min(100, state.st / state.maxSt * 100));
+  document.getElementById("bar-hp").style.width = hpPct + "%";
+  document.getElementById("bar-mp").style.width = mpPct + "%";
+  document.getElementById("bar-st").style.width = stPct + "%";
+  document.getElementById("lbl-hp").textContent = `HP ${state.hp}/${state.maxHp}`;
+  document.getElementById("lbl-mp").textContent = `MP ${state.mp}/${state.maxMp}`;
+  document.getElementById("lbl-st").textContent = `ST ${state.st}/${state.maxSt}`;
+}
+function renderScene(title, text, choices) {
+  updateHUD();
+  document.getElementById("scene-title").textContent = title;
+  document.getElementById("scene-text").innerHTML = text;
+  const c = document.getElementById("scene-choices"); c.innerHTML = "";
+  choices.forEach(ch => {
+    const btn = document.createElement("button");
+    btn.className = "choice-btn" + (ch.locked ? " locked" : "");
+    btn.innerHTML = ch.label;
+    if (!ch.locked) btn.onclick = () => ch.action();
+    else btn.disabled = true;
+    c.appendChild(btn);
+  });
+  document.getElementById("dialogue-box").classList.add("visible");
+  closeScreens();
+}
+function renderResult(text, onContinue) { renderScene("…", text, [{ label: "Продолжить →", action: onContinue }]); }
+
+// ================== СЦЕНАРИЙ ==================
+function startStory() {
+  sceneQueue = [sceneChildhood, sceneTeen, sceneYoungAdult, sceneCouncil, sceneDragon, sceneBattle];
+  state.sceneIndex = 0; state.age = 7;
+  playNextScene();
+}
+function playNextScene() { if (state.sceneIndex >= sceneQueue.length) { endGame(); return; } sceneQueue[state.sceneIndex](); }
+function advanceScene() { state.sceneIndex++; saveGame(); playNextScene(); }
+
+function sceneChildhood() {
+  const options = [
+    { label: "🗡 Тренироваться с мечом", action: () => { state.stats["сила"] += 1; renderResult("Вы учитесь держать меч. <span class='gold'>+1 сила</span>", advanceScene); } },
+    { label: "📚 Читать книги", action: () => { state.stats["интеллект"] += 1; renderResult("Вы узнаёте о драконах. <span class='gold'>+1 интеллект</span>", advanceScene); } },
+    { label: "🐉 Играть с драконьим яйцом", action: () => {
+      if (state.stats["драконья_кровь"] >= 2) { state.stats["драконья_кровь"] += 1; renderResult("Яйцо теплеет. <span class='fire'>+1 драконья кровь</span>", advanceScene); }
+      else renderResult("Яйцо холодное.", advanceScene);
+    }},
+    { label: "🌊 Играть с детьми лордов", action: () => {
+      changeRelation("Рейнира", "дружба", 15); changeRelation("Деймон", "дружба", 10);
+      renderResult("Вы знакомитесь с Рейнирой и Деймоном.", advanceScene);
+    }}
+  ];
+  if (hasTalent("t_duelist")) options.push({ label: "⚔️ [Дуэлянт] Вызвать на спарринг", action: () => { state.stats["сила"] += 2; renderResult("Дуэлянт побеждает. <span class='gold'>+2 сила</span>", advanceScene); } });
+  if (hasTalent("t_thief")) options.push({ label: "🗝️ [Вор] Обшарить карманы", action: () => { state.gold += 10; renderResult("Вор находит кошелёк. <span class='gold'>+10 золота</span>", advanceScene); } });
+  renderScene("👶 Детство", `<p><b>7 лет.</b></p><p>Вы — ребёнок в замке <b>${state.land}</b>. Взрослые говорят о драконах и войне.</p>`, options);
+}
+function sceneTeen() {
+  state.age = 14;
+  const options = [
+    { label: "🛡 Участвовать в турнире", action: () => {
+      const roll = Math.floor(Math.random() * 20) + state.stats["сила"] + talentBonus("combat");
+      if (roll >= 12) { state.stats["харизма"] += 1; state.gold += 15; renderResult("Вы побеждаете! <span class='gold'>+1 харизма, +15 золота</span>", advanceScene); }
+      else { state.stats["сила"] += 1; renderResult("Вы проигрываете, но получаете опыт. <span class='gold'>+1 сила</span>", advanceScene); }
+    }},
+    { label: "📖 Учиться у мейстера", action: () => { state.stats["интеллект"] += 1; completeQuest("q2"); renderResult("Мейстер доволен. <span class='gold'>+1 интеллект</span>", advanceScene); } },
+    { label: "🏹 Учиться стрельбе", action: () => { state.stats["ловкость"] += talentBonus("archery"); renderResult("Вы попадаете в цель. <span class='gold'>+1 ловкость</span>", advanceScene); } },
+    { label: "💬 Интриги при дворе", action: () => {
+      changeRelation("Алисента", "дружба", 15 + talentBonus("charisma")); changeRelation("Кристон", "вражда", 10);
+      renderResult("Вы вступаете в интриги.", advanceScene);
+    }}
+  ];
+  if (hasTalent("t_spy")) options.push({ label: "🕵️ [Тень при дворе] Подслушать секрет", action: () => { state.stats["интеллект"] += 2; renderResult("Вы узнаёте тайну. <span class='gold'>+2 интеллект</span>", advanceScene); } });
+  if (hasTalent("t_maester")) options.push({ label: "📚 [Ученик мейстера] Изучить фолиант", action: () => { state.stats["интеллект"] += 2; renderResult("Вы постигаете мудрость. <span class='gold'>+2 интеллект</span>", advanceScene); } });
+  renderScene("🧑 Подросток", `<p><b>14 лет.</b></p><p>Вы выросли. В замке готовятся к Великому совету.</p>`, options);
+}
+function sceneYoungAdult() {
+  state.age = 18;
+  const options = [
+    { label: "⚔ Показать себя", action: () => { state.stats["харизма"] += 1; renderResult("Вас замечают. <span class='gold'>+1 харизма</span>", advanceScene); } },
+    { label: "🤝 Поддержать Рейниру", action: () => { state.faction = "Чёрные"; changeRelation("Рейнира", "дружба", 25 + talentBonus("charisma")); renderResult("Рейнира кивает.", advanceScene); } },
+    { label: "⚔ Поддержать Деймона", action: () => { state.faction = "Деймон"; changeRelation("Деймон", "дружба", 25 + talentBonus("charisma")); renderResult("Деймон усмехается.", advanceScene); } },
+    { label: "👑 Свои притязания", action: () => { state.faction = "Своя"; renderResult("Зал замирает.", advanceScene); } }
+  ];
+  if (hasTalent("t_silver")) options.push({ label: "🗣️ [Серебряный язык] Блестящая речь", action: () => { state.stats["харизма"] += 2; renderResult("Ваша речь потрясла зал. <span class='gold'>+2 харизма</span>", advanceScene); } });
+  if (hasTalent("t_blackmail")) options.push({ label: "📜 [Шантажист] Компромат на лорда", action: () => { state.gold += 30; renderResult("Лорд платит за молчание. <span class='gold'>+30 золота</span>", advanceScene); } });
+  renderScene("🧔 Молодой взрослый", `<p><b>18 лет.</b></p><p>Вы — взрослый. Король собирает Великий совет.</p>`, options);
+}
+function sceneCouncil() {
+  state.age = 20;
+  const options = [
+    { label: "Поддержать Рейниру", action: () => { state.faction = "Чёрные"; changeRelation("Рейнира", "дружба", 20 + talentBonus("charisma")); renderResult("Рейнира замечает вас.", advanceScene); } },
+    { label: "Сохранить нейтралитет", action: () => { state.faction = "Нейтрал"; renderResult("Вы молчите.", advanceScene); } },
+    { label: "Поддержать Деймона", action: () => { state.faction = "Деймон"; changeRelation("Деймон", "дружба", 25 + talentBonus("charisma")); renderResult("Деймон усмехается.", advanceScene); } }
+  ];
+  if (hasTalent("t_strategy")) options.push({ label: "♟️ [Стратег] Предложить план", action: () => { state.stats["интеллект"] += 1; state.gold += 20; renderResult("Ваш план оценён. <span class='gold'>+1 интеллект, +20 золота</span>", advanceScene); } });
+  renderScene("⚔ Великий совет", `<p><b>Акт I. Великий совет в Харренхолле.</b></p><p>Король объявляет о выборе наследника.</p>`, options);
+}
+function sceneDragon() {
+  if (state.stats["драконья_кровь"] + talentBonus("blood") >= 3) {
+    const options = [
+      { label: "Пробудить дракона", action: () => {
+        const chance = 0.6 + (hasTalent("t_dragonblood") ? 0.25 : 0) + (hasTalent("t_dragonlore") ? 0.15 : 0);
+        if (Math.random() < chance) {
+          state.dragon = ["Солнечный Огонь", "Кровь", "Пламя", "Сирокко"][Math.floor(Math.random()*4)];
+          completeQuest("q3");
+          renderResult(`🔥 Дракон пробуждён! Его имя — <b class="fire">${state.dragon}</b>.`, advanceScene);
+        } else renderResult("Яйцо осталось холодным.", advanceScene);
+      }},
+      { label: "Оставить как реликвию", action: () => renderResult("Вы кладёте яйцо в сундук.", advanceScene) }
+    ];
+    if (hasTalent("t_dragonlore")) options.unshift({ label: "🐉 [Драконовед] Прочесть древние тексты", action: () => { state.stats["драконья_кровь"] += 2; renderResult("Вы понимаете язык драконов. <span class='fire'>+2 драконья кровь</span>", advanceScene); } });
+    renderScene("🔥 Зов крови", "<p>Кровь отзывается. Яйцо теплеет.</p>", options);
+  } else {
+    renderScene("🔥 Зов крови", "<p>Кровь недостаточно горяча. Дракон не отвечает.</p>", [{ label: "Идти дальше", action: advanceScene }]);
+  }
+}
+function sceneBattle() {
+  state.age = 25;
+  const options = [
+    { label: "В бой!", action: resolveBattle },
+    { label: "Отступить", action: () => renderResult("Вы держитесь в тени.", advanceScene) }
+  ];
+  if (hasTalent("t_assassin")) options.push({ label: "🔪 [Убийца] Ударить из тени", action: () => { state.gold += 50; renderResult("Убийца устраняет врага. <span class='gold'>+50 золота</span>", advanceScene); } });
+  if (hasTalent("t_berserk")) options.push({ label: "💥 [Безумная ярость] Впасть в ярость", action: () => { state.stats["сила"] += 2; renderResult("Ярость удесятеряет силы. <span class='gold'>+2 сила</span>", advanceScene); } });
+  renderScene("⚔ Битва", `<p><b>Битва при Глотке (130 г.).</b></p><p>Ваше оружие: <b>${state.weapon}</b>. Одежда: <b>${state.clothesName}</b>.</p>`, options);
+}
+function resolveBattle() {
+  let roll = Math.floor(Math.random() * 20) + 1 + state.stats["сила"] + state.stats["ловкость"] + talentBonus("combat") + talentBonus("strategy");
+  let penalty = 0; if (state.femalePenalty) { penalty = 2; roll -= penalty; }
+  let bonus = ""; if (state.dragon) { roll += 5; bonus = `<p class="fire">🐉 ${state.dragon} атакует с неба! +5</p>`; }
+  if (talentBonus("assassin")) { roll += talentBonus("assassin"); bonus += `<p class="purple">🔪 Убийца: +${talentBonus("assassin")}</p>`; }
+  let result = roll >= 18 ? "⚔ <b class='gold'>ПОБЕДА.</b>" : roll >= 10 ? "🛡 <b>Ничья.</b>" : "💀 <b>Поражение.</b>";
+  let penaltyText = penalty ? `<p class="red">Женский персонаж: -${penalty} к броску.</p>` : "";
+  renderResult(`${bonus}${penaltyText}<p>Бросок: ${roll}</p><p>${result}</p>`, advanceScene);
+}
+
+// ================== ФИНАЛ ==================
+function endGame() {
+  const r = state.relations;
+  const hasRomance = Object.values(r).some(x => x.type === "романтика" && x.value >= 50);
+  const hasFriend = Object.values(r).some(x => x.type === "дружба" && x.value >= 60);
+  const hasRival = Object.values(r).some(x => x.type === "вражда" && x.value >= 30);
+  let text = "";
+  if (state.faction === "Чёрные" && r["Рейнира"].value >= 50) text = "Вы сидите на Железном троне рядом с Рейнирой.";
+  else if (state.faction === "Деймон" && r["Деймон"].value >= 50) text = "Вы — правая рука Деймона. Вестерос дрожит.";
+  else if (state.dragon) text = `Вы и <b class="fire">${state.dragon}</b> — легенда.`;
+  else if (hasRomance) text = "Вы нашли любовь в мире пламени и крови.";
+  else if (hasFriend && !hasRival) text = "У вас есть верные друзья.";
+  else if (hasRival) text = "У вас есть враги, но вы выжили.";
+  else text = "Вы выжили. В Вестеросе это уже победа.";
+  document.getElementById("end-text").innerHTML = `<p>${text}</p>`;
+  const talentNames = (state.talents || []).map(id => { const t = TALENTS.find(x => x.id === id); return t ? `${t.icon} ${t.name}` : id; });
+  document.getElementById("end-stats").innerHTML = `
+    <div class="card">
+      <h3 class="gold">${state.name} (${state.age} лет)</h3>
+      <p>${state.gender}, ${state.race}, ${state.origin}</p>
+      <p>Дом: <b>${state.house}</b> — «${HOUSES[state.house].девиз}»</p>
+      <p>Земли: <b>${state.land}</b></p>
+      <p>Одежда: <b>${state.clothesName}</b></p>
+      <p>Таланты: ${talentNames.join(', ') || 'нет'}</p>
+      <p>Способности: ${Object.values(state.abilities).join(', ') || 'нет'}</p>
+      <p>Дракон: ${state.dragon || 'нет'}</p>
+      <hr style="margin:10px 0;border-color:#4a2a2a">
+      ${STATS.map(s => `<div class="stat-line"><span>${STAT_LABELS[s]}</span><span class="gold">${state.stats[s]}</span></div>`).join('')}
+      <hr style="margin:10px 0;border-color:#4a2a2a">
+      ${Object.entries(state.relations).map(([n, r]) => `<div class="stat-line"><span>${n} ${REL_LABELS[r.type]}</span><span class="gold">${r.value}/100</span></div>`).join('')}
+      <hr style="margin:10px 0;border-color:#4a2a2a">
+      <div>Выполнено квестов: <b class="gold">${state.completedQuests.length}/5</b></div>
+    </div>`;
+  document.getElementById("dialogue-box").classList.remove("visible");
+  showScreen("screen-end");
+}
+
+// ================== ЭКРАН ПЕРСОНАЖА ==================
+function renderCharacterScreen() {
+  if (!state) return;
+  const ap = state.appearance;
+  const age = state.age || 25;
+  document.getElementById("tab-appearance").innerHTML = `
+    <div class="avatar-box">
+      <svg class="avatar-svg" id="char-avatar" viewBox="0 0 160 220"></svg>
+      <div class="avatar-info">
+        <div class="stat-line"><span>Возраст</span><span class="gold">${age} лет</span></div>
+        <div class="stat-line"><span>Причёска</span><span class="gold">${ap.hairstyle}</span></div>
+        <div class="stat-line"><span>Телосложение</span><span class="gold">${ap.build}</span></div>
+        <div class="stat-line"><span>Шрамы</span><span class="gold">${ap.scars}</span></div>
+        <div class="stat-line"><span>Одежда</span><span class="gold">${state.clothesName}</span></div>
+      </div>
+    </div>`;
+  renderAvatar(document.getElementById("char-avatar"), ap, age, state.clothesId, state.gender);
+
+  document.getElementById("tab-stats").innerHTML = `
+    <div class="card">
+      <h3 class="gold">${state.name}</h3>
+      <p>${state.gender}, ${state.race}, ${state.origin}</p>
+      <p>Дом: <b>${state.house}</b> — «${HOUSES[state.house].девиз}»</p>
+      <p>Земли: <b>${state.land}</b></p>
+      <p>Фракция: <b>${state.faction}</b></p>
+      <p>Оружие: ${state.weapon} | ${state.bow}</p>
+      <p>Одежда: ${state.clothesName}</p>
+      <p>Дракон: ${state.dragon || 'нет'}</p>
+      <p>Золото: <b class="gold">${state.gold}</b></p>
+      ${state.femalePenalty ? '<p class="red">Сложность: женский персонаж (штраф в бою)</p>' : ''}
+      <hr style="margin:10px 0;border-color:#4a2a2a">
+      ${STATS.map(s => `<div class="stat-line"><span>${STAT_LABELS[s]}</span><span class="gold">${state.stats[s]}</span></div>`).join('')}
+    </div>`;
+  document.getElementById("tab-talents").innerHTML = (state.talents && state.talents.length)
+    ? state.talents.map(id => { const t = TALENTS.find(x => x.id === id); if (!t) return ""; return `<div class="card"><div style="display:flex;gap:10px;align-items:center"><span style="font-size:1.8em">${t.icon}</span><div><b class="purple">${t.name}</b><div style="font-size:0.85em;color:var(--text-dim)">${t.desc}</div></div></div></div>`; }).join("")
+    : `<div class="card">Талантов нет.</div>`;
+  document.getElementById("tab-abilities").innerHTML = Object.keys(state.abilities).length ? Object.values(state.abilities).map(a => `<div class="card">✨ <b>${a}</b></div>`).join("") : `<div class="card">Способностей пока нет.</div>`;
+  document.getElementById("tab-relations").innerHTML = Object.entries(state.relations).map(([n, r]) => `<div class="card"><div style="display:flex;justify-content:space-between;font-size:0.85em"><span>${n} ${REL_LABELS[r.type]}</span><span class="gold">${r.value}/100</span></div><div class="bar"><div class="bar-fill ${REL_COLORS[r.type]}" style="width:${Math.min(100, Math.abs(r.value))}%"></div></div></div>`).join("");
+  document.getElementById("tab-quests").innerHTML = state.quests.map(q => `<div class="quest-card ${q.done ? 'done' : ''}"><div class="quest-title">${q.done ? '✅ ' : '📜 '}${q.title}</div><div class="quest-desc">${q.desc}</div><div class="quest-desc">Награда: <span class="gold">${q.reward}</span></div></div>`).join("");
+}
+
+// ================== СТАРТ ==================
+function showHelp() { showScreen("screen-help"); }
+
+window.addEventListener("load", () => {
+  init3D();
+  renderColorPickers();
+  document.getElementById("c-house").onchange = e => { document.getElementById("custom-house-field").style.display = e.target.value === "СВОЙ ДОМ" ? "block" : "none"; };
+  document.getElementById("c-land").onchange = e => { document.getElementById("custom-land-field").style.display = e.target.value === "СВОИ ЗЕМЛИ" ? "block" : "none"; };
+  initStatValues();
+  renderStatInputs();
+  renderClothesGrid();
+  if (localStorage.getItem("dragonsblood_v6_save")) document.getElementById("btn-continue").disabled = false;
+});
+</script>
+</body>
+</html>
